@@ -1,149 +1,294 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Waterfall</title>
 <style>
-  body{
+  body {
+    margin: 0;
+    padding: 16px;
+    min-height: 100vh;
+    box-sizing: border-box;
     background: linear-gradient(90deg, #ffd7e4 0%, #c8f1ff 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
   }
-  ::-webkit-scrollbar {
-	width: 8px;
-	height: 8px;
-}
-
- ::-webkit-scrollbar-corner {
-	background-color: transparent;
-}
-
- ::-webkit-scrollbar-thumb {
-	background-color: #49b1f5;
-	background-image: -webkit-linear-gradient(45deg, hsla(0, 0%, 100%, .4) 25%, transparent 0, transparent 50%, hsla(0, 0%, 100%, .4) 0, hsla(0, 0%, 100%, .4) 75%, transparent 0, transparent);
-	border-radius: 2em;
-}
-
- ::-webkit-scrollbar-track {
-	background-color: rgba(73, 177, 245, .2);
-	border-radius: 2em;
-}
-  .box {
-      position: relative;
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-corner { background-color: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background-color: #49b1f5;
+    background-image: -webkit-linear-gradient(45deg, hsla(0, 0%, 100%, .4) 25%, transparent 0, transparent 50%, hsla(0, 0%, 100%, .4) 0, hsla(0, 0%, 100%, .4) 75%, transparent 0, transparent);
+    border-radius: 2em;
   }
-  img {
-      width: 200px;
-      height: auto;
-      padding: 5px;
-	  margin-left: 1.25%;
-      border-radius: 20px;
+  ::-webkit-scrollbar-track { background-color: rgba(73, 177, 245, .2); border-radius: 2em; }
+
+  /* 瀑布流:幾欄就幾個直排容器,照片用一般排版流動,不用絕對定位,所以切分頁也不會跑版 */
+  #wall { display: flex; gap: 12px; align-items: flex-start; }
+  .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+
+  .card {
+    position: relative;
+    border-radius: 20px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, .35);
   }
-  #bigimg {
-	display: none;
-	position: fixed;
-	top: 0;
-	left: 0;
-	width: 100%;
-	height: 100%;
-	background-color: rgba(0, 0, 0, 0.5);
-}
-#bigimg img {
-	position: absolute;
-	width: 90%;
-	height: 100%;
-	top: 50%;
-	left: 50%;
-	object-fit: contain;
-	transform: translate(-50%, -50%);
-}
+  .card img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+  .card.broken {
+    aspect-ratio: 1 / 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #7a7a8c;
+    font-size: 13px;
+  }
+
+  .del {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .55);
+    color: #fff;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+  }
+  .del:hover { background: rgba(225, 40, 60, .92); }
+
+  #status { text-align: center; color: #5b6478; font-size: 14px; margin: 18px 0 6px; }
+  #loadMore {
+    display: none;
+    margin: 8px auto 24px;
+    padding: 8px 22px;
+    border: 0;
+    border-radius: 999px;
+    background: #49b1f5;
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  #lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(0, 0, 0, .75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: zoom-out;
+  }
+  #lightbox[hidden] { display: none; }
+  #lightbox img { max-width: 95vw; max-height: 95vh; object-fit: contain; border-radius: 8px; }
 </style>
 </head>
 <body>
-  <div class="box"></div>
-  <button id="loadMore" style="display:block;margin:16px auto;" onclick="loadMore()">加载更多</button>
-  <!-- 放大遮罩层 -->
-    <div id="bigimg" onclick="closeBigImg();"></div>
-<script src="https://cdn.jsdelivr.net/npm/jquery@3.6.4/dist/jquery.min.js"></script>
+  <div id="wall"></div>
+  <div id="status"></div>
+  <button id="loadMore" type="button">載入更多</button>
+
+  <div id="lightbox" hidden><img id="lightboxImg" alt=""></div>
+
 <script>
-  var cursor = null;
-  function loadMore(){
-    $.ajax({
-      url: cursor
-        ? "./api/manage/list?cursor=" + encodeURIComponent(cursor)
-        : "./api/manage/list?limit=100",
-      dataType: "json",
-      success: function(data){
-        cursor = data.list_complete ? null : data.cursor;
-        var images = data.keys || [];
-        var targetElement = document.querySelector('.box');
-        let str = '';
-        for (let i = 0; i < images.length; i++){
-          if(images[i].name.indexOf('.mp4')>0) continue;
-          str += '<img onclick="showBigImg(this)" data-original="/file/'+images[i].name+'" src="/file/'+images[i].name+'">';
-        }
-        targetElement.insertAdjacentHTML('beforeend', str);
-        if(!cursor){ document.getElementById('loadMore').style.display='none'; }
-      },
-      error: function(){ alert("同步失败，请检查网络"); }
-    });
+(function () {
+  var GAP = 12;        // 照片間距(要跟 CSS 的 gap 一樣)
+  var TARGET = 200;    // 每欄大約的寬度
+  var SKIP = /\.(mp4|webm|mov|mkv|avi|mp3|wav|flac|m4a|pdf)$/i;
+
+  var wall = document.getElementById('wall');
+  var statusEl = document.getElementById('status');
+  var moreBtn = document.getElementById('loadMore');
+  var box = document.getElementById('lightbox');
+  var boxImg = document.getElementById('lightboxImg');
+
+  var items = [];      // 所有已載入的卡片 {name, el, ratio}
+  var cols = [];       // 各欄的 DOM
+  var heights = [];    // 各欄目前估算高度(用照片長寬比算,不量 DOM)
+  var colCount = 0, colWidth = 0;
+  var cursor = null, loading = false, done = false;
+
+  /* ---------- 欄位計算與擺放 ---------- */
+  function calcColumns() {
+    var w = wall.clientWidth;
+    if (!w) return null; // 分頁在背景時寬度可能是 0,先不要排
+    var n = Math.max(1, Math.floor((w + GAP) / (TARGET + GAP)));
+    return { n: n, cw: (w - GAP * (n - 1)) / n };
   }
+
+  function buildColumns(n, cw) {
+    wall.innerHTML = '';
+    cols = []; heights = [];
+    for (var i = 0; i < n; i++) {
+      var c = document.createElement('div');
+      c.className = 'col';
+      wall.appendChild(c);
+      cols.push(c);
+      heights.push(0);
+    }
+    colCount = n; colWidth = cw;
+  }
+
+  function place(item) {
+    var min = 0;
+    for (var i = 1; i < heights.length; i++) if (heights[i] < heights[min]) min = i;
+    cols[min].appendChild(item.el);
+    heights[min] += colWidth * item.ratio + GAP;
+  }
+
+  function relayout(force) {
+    var c = calcColumns();
+    if (!c) return;
+    if (!force && c.n === colCount) { colWidth = c.cw; return; }
+    buildColumns(c.n, c.cw);
+    items.forEach(place);
+  }
+
+  /* ---------- 建立一張卡片(先等圖片載入,取得長寬比) ---------- */
+  function makeCard(name) {
+    var url = '/file/' + encodeURIComponent(name);
+    var el = document.createElement('div');
+    el.className = 'card';
+    var item = { name: name, el: el, ratio: 1 };
+
+    item.ready = new Promise(function (resolve) {
+      var settled = false;
+      var img = new Image();
+      img.alt = '';
+      img.decoding = 'async';
+
+      function finish() { if (!settled) { settled = true; resolve(); } }
+
+      img.onload = function () {
+        if (img.naturalWidth && img.naturalHeight) {
+          item.ratio = img.naturalHeight / img.naturalWidth;
+          // 把長寬比寫進樣式,就算瀏覽器暫時釋放圖片,版面高度也不會變
+          img.style.aspectRatio = img.naturalWidth + ' / ' + img.naturalHeight;
+        }
+        finish();
+      };
+      img.onerror = function () {
+        if (img.parentNode) img.parentNode.removeChild(img);
+        el.classList.add('broken');
+        var t = document.createElement('span');
+        t.textContent = '無法載入';
+        el.insertBefore(t, el.firstChild);
+        finish();
+      };
+      // 太久沒回應就先用正方形佔位,圖片之後載入完還是會正常顯示
+      setTimeout(finish, 20000);
+
+      img.addEventListener('click', function () { openBox(url); });
+      img.src = url;
+      el.appendChild(img);
+    });
+
+    var del = document.createElement('button');
+    del.className = 'del';
+    del.type = 'button';
+    del.title = '刪除';
+    del.setAttribute('aria-label', '刪除這張照片');
+    del.textContent = '🗑';
+    del.addEventListener('click', function (e) { e.stopPropagation(); removeItem(item); });
+    el.appendChild(del);
+
+    return item;
+  }
+
+  /* ---------- 刪除 ---------- */
+  function removeItem(item) {
+    var msg = '要從相簿列表刪除這張照片的紀錄嗎?\n\n' +
+              '注意:這只會移除後台紀錄,不會刪掉 Telegram 裡的原始檔案。';
+    if (!confirm(msg)) return;
+
+    fetch('./api/manage/delete/' + encodeURIComponent(item.name), { credentials: 'include' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); })
+      .then(function () {
+        var i = items.indexOf(item);
+        if (i > -1) items.splice(i, 1);
+        var ci = cols.indexOf(item.el.parentNode);
+        if (ci > -1) heights[ci] -= colWidth * item.ratio + GAP;
+        if (item.el.parentNode) item.el.parentNode.removeChild(item.el);
+        updateStatus();
+      })
+      .catch(function () { alert('刪除失敗,請檢查網路或登入狀態'); });
+  }
+
+  /* ---------- 載入清單 ---------- */
+  function updateStatus() {
+    if (loading) { statusEl.textContent = '載入中…'; moreBtn.style.display = 'none'; return; }
+    if (done) {
+      statusEl.textContent = items.length ? ('已顯示全部 ' + items.length + ' 張 ✨') : '還沒有照片喔';
+      moreBtn.style.display = 'none';
+    } else {
+      statusEl.textContent = '已顯示 ' + items.length + ' 張';
+      moreBtn.style.display = 'block';
+    }
+  }
+
+  function nearBottom() {
+    return document.documentElement.scrollHeight - (window.scrollY + window.innerHeight) < 800;
+  }
+
+  function loadMore() {
+    if (loading || done) return;
+    loading = true;
+    updateStatus();
+
+    var url = cursor
+      ? './api/manage/list?limit=100&cursor=' + encodeURIComponent(cursor)
+      : './api/manage/list?limit=100';
+
+    fetch(url, { credentials: 'include' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (data) {
+        cursor = data.list_complete ? null : data.cursor;
+        if (!cursor) done = true;
+        var names = (data.keys || []).map(function (k) { return k.name; })
+                                     .filter(function (n) { return !SKIP.test(n); });
+        var batch = names.map(makeCard);
+        return Promise.all(batch.map(function (b) { return b.ready; })).then(function () {
+          batch.forEach(function (it) { items.push(it); });
+          if (cols.length) { batch.forEach(place); } else { relayout(true); }
+        });
+      })
+      .catch(function () { alert('同步失敗,請檢查網路'); })
+      .then(function () {
+        loading = false;
+        updateStatus();
+        if (!done && nearBottom()) loadMore(); // 畫面還沒填滿就繼續載
+      });
+  }
+
+  /* ---------- 放大檢視 ---------- */
+  function openBox(url) { boxImg.src = url; box.hidden = false; }
+  function closeBox() { box.hidden = true; boxImg.removeAttribute('src'); }
+  box.addEventListener('click', closeBox);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeBox(); });
+
+  /* ---------- 事件 ---------- */
+  moreBtn.addEventListener('click', loadMore);
+  window.addEventListener('scroll', function () { if (nearBottom()) loadMore(); }, { passive: true });
+
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { relayout(false); }, 150);
+  });
+  // 切回這個分頁、或從上一頁回來時,再確認一次欄數
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) relayout(false); });
+  window.addEventListener('pageshow', function () { relayout(false); });
+
+  relayout(true);
   loadMore();
+})();
 </script>
 </body>
-<script>
-  window.onload = $(function () {
-      // 获取图片的宽度(200px)
-      let imgWidth = $('img').outerWidth(); // 200
-      //console.log(imgWidth)
-      waterfallHandler();
-
-      // 瀑布流处理
-      function waterfallHandler() {
-          // 获取图片的列数
-          let column = parseInt($(window).width() / imgWidth);
-          //console.log(column)
-          // 高度数组
-          let heightArr = [];
-          for(let i=0; i<column; i++) {
-              heightArr[i] = 0;
-          }
-          $.each($('img'), function (index, item) {
-              // 当前元素的高度
-              let itemHeight = $(item).outerHeight();
-              // 高度数组最小的高度
-              let minHeight = Math.min(...heightArr);
-              // 高度数组最小的高度的索引
-              let minIndex = heightArr.indexOf(minHeight);
-              $(item).css({
-                  position: 'absolute',
-                  top: minHeight + 'px',
-                  left: minIndex * imgWidth + 'px'
-              });
-
-              heightArr[minIndex] += itemHeight;
-          });
-      }
-
-      // 窗口大小改变
-      $(window).resize(function () {
-          waterfallHandler();
-      });
-  });
-  function showBigImg(img) {
-	var bigImg = document.getElementById('bigimg');
-	var imgUrl = img.getAttribute('data-original');
-	bigImg.innerHTML = '<img src="' + imgUrl + '">';
-	bigImg.style.display = 'block';
-	// 获取屏幕的宽度和高度
-	//var screenWidth = window.innerWidth || document.documentElement.clientWidth || document.body.clientWidth;
-	//var screenHeight = window.innerHeight || document.documentElement.clientHeight || document.body.clientHeight;
-	//bigImg.style.maxWidth = screenWidth * 0.9 + 'px';
-	//bigImg.style.maxHeight = screenHeight * 0.9 + 'px';
-}
-
-function closeBigImg() {
-	var bigImg = document.getElementById('bigimg');
-	bigImg.style.display = 'none';
-	bigImg.innerHTML = '';
-}
-</script>
 </html>
