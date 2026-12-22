@@ -45,6 +45,7 @@ export async function onRequest(context) {
     }
 
     const metadata = await getOrCreateMetadata(env, fileId);
+    if (!metadata) return new Response('Not Found', { status: 404 });
 
     // Handle based on ListType and Label
     if (isWhitelisted(metadata)) {

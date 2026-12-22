@@ -53,36 +53,19 @@ describe('manage API functions', function () {
     assert.deepStrictEqual(img_url.snapshot('cat.png').metadata, metadata);
   });
 
-  it('deletes a KV record and returns the deleted id', async function () {
-    const { onRequest } = await import('../functions/api/manage/delete/[id].js');
-    const img_url = createMockKV({ 'cat.png': baseMetadata });
-
-    const res = await onRequest(makeContext({
-      env: { img_url },
-      params: { id: 'cat.png' },
-    }));
-
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(await res.text(), '"cat.png"');
-    assert.deepStrictEqual(img_url.operations.delete, ['cat.png']);
-    assert.strictEqual(img_url.snapshot('cat.png'), undefined);
-  });
-
-  it('removes the short link mapping when deleting a record', async function () {
+  it('moves a record to trash without deleting its source or short link', async function () {
     const { onRequest } = await import('../functions/api/manage/delete/[id].js');
     const img_url = createMockKV({
-      'cat.png': { ...baseMetadata, shortId: 'AbC123' },
+      'cat.png': { ...baseMetadata, shortId: 'AbC123', albumIds: ['a', 'b'] },
       'short:AbC123': { value: 'cat.png', metadata: { target: 'cat.png' } },
     });
-
-    const res = await onRequest(makeContext({
-      env: { img_url },
-      params: { id: 'cat.png' },
-    }));
-
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(img_url.snapshot('cat.png'), undefined);
-    assert.strictEqual(img_url.snapshot('short:AbC123'), undefined);
+    const res = await onRequest(makeContext({ env: { img_url }, params: { id: 'cat.png' } }));
+    const data = await res.json();
+    assert.strictEqual(data.success, true);
+    assert.ok(Number.isFinite(img_url.snapshot('cat.png').metadata.trashedAt));
+    assert.deepStrictEqual(img_url.snapshot('cat.png').metadata.albumIds, ['a', 'b']);
+    assert.ok(img_url.snapshot('short:AbC123'));
+    assert.deepStrictEqual(img_url.operations.delete, []);
   });
 
   it('hides internal bookkeeping keys from list results', async function () {

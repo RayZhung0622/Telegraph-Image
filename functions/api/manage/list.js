@@ -1,22 +1,22 @@
-import { jsonResponse } from "../../utils/http.js";
-import { isInternalKey } from "../../utils/kv-keys.js";
+import { jsonResponse } from '../../utils/http.js';
+import { isInternalKey } from '../../utils/kv-keys.js';
+import { isTrashed, photoAlbums, trashExpired } from '../../utils/albums.js';
 
-export async function onRequest(context) {
-  const { request, env } = context;
+export async function onRequest({ request, env }) {
   const url = new URL(request.url);
-
-  const raw = url.searchParams.get("limit");
-  let limit = parseInt(raw || "100", 10);
+  let limit = parseInt(url.searchParams.get('limit') || '100', 10);
   if (!Number.isFinite(limit) || limit <= 0) limit = 100;
-  if (limit > 1000) limit = 1000;
-
-  const cursor = url.searchParams.get("cursor") || undefined;
-  const prefix = url.searchParams.get("prefix") || undefined;
+  limit = Math.min(limit, 1000);
+  const cursor = url.searchParams.get('cursor') || undefined;
+  const prefix = url.searchParams.get('prefix') || undefined;
+  const album = url.searchParams.get('album');
+  const trash = url.searchParams.get('view') === 'trash';
   const value = await env.img_url.list({ limit, cursor, prefix });
-
   return jsonResponse({
     ...value,
-    // Hide internal bookkeeping keys (short links, caches) from the file list
-    keys: value.keys.filter(key => !isInternalKey(key.name)),
+    keys: value.keys.filter(key => !isInternalKey(key.name)
+      && !trashExpired(key.metadata)
+      && isTrashed(key.metadata) === trash
+      && (!album || photoAlbums(key.metadata).includes(album))),
   });
 }

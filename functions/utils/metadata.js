@@ -1,3 +1,6 @@
+export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export function trashMarkerKey(id) { return 'trash:' + id; }
+
 export const LIST_TYPE = {
   NONE: 'None',
   WHITE: 'White',
@@ -31,6 +34,9 @@ export function normalizeMetadata(metadata, id) {
     fileSize: metadata.fileSize || 0,
     ...(metadata.provider ? { provider: metadata.provider } : {}),
     ...(metadata.shortId ? { shortId: metadata.shortId } : {}),
+    ...(Array.isArray(metadata.albumIds) ? { albumIds: metadata.albumIds } : {}),
+    ...(Number.isFinite(metadata.trashedAt) ? { trashedAt: metadata.trashedAt } : {}),
+    ...(metadata.source ? { source: metadata.source } : {}),
   };
 }
 
@@ -43,8 +49,13 @@ export async function getOrCreateMetadata(env, id) {
   const record = await env.img_url.getWithMetadata(id);
 
   if (record?.metadata) {
+    if (Number.isFinite(record.metadata.trashedAt)
+        && Date.now() >= record.metadata.trashedAt + TRASH_RETENTION_MS) return null;
     return normalizeMetadata(record.metadata, id);
   }
+
+  const marker = await env.img_url.getWithMetadata(trashMarkerKey(id));
+  if (marker?.value) return null;
 
   const metadata = createDefaultMetadata(id);
   await putMetadata(env, id, metadata);
@@ -52,7 +63,14 @@ export async function getOrCreateMetadata(env, id) {
 }
 
 export async function putMetadata(env, id, metadata) {
-  await env.img_url.put(id, '', { metadata });
+  const options = { metadata };
+  if (Number.isFinite(metadata.trashedAt)) {
+    const expires = Math.ceil((metadata.trashedAt + TRASH_RETENTION_MS) / 1000);
+    // KV requires an expiration at least 60 seconds in the future.
+    if (expires - Math.floor(Date.now() / 1000) < 60) return;
+    options.expiration = expires;
+  }
+  await env.img_url.put(id, '', options);
 }
 
 export async function updateMetadata(env, id, updater) {

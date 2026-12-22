@@ -41,7 +41,8 @@ function createMockKV(initial = {}) {
     },
     async put(key, value, options = {}) {
       const metadata = clone(options.metadata);
-      operations.put.push({ key, value, metadata });
+      operations.put.push({ key, value, metadata,
+        ...(options.expiration !== undefined ? { expiration: options.expiration } : {}) });
       store.set(key, { value, metadata });
     },
     async delete(key) {

@@ -14,9 +14,13 @@ export const telegramProvider = {
         validateTelegramConfig(env);
     },
 
-    async upload(env, file, { fileExtension }) {
+    async upload(env, file, options) {
+        return (await this.uploadWithDetails(env, file, options)).id;
+    },
+
+    async uploadWithDetails(env, file, { fileExtension, chatId = env.TG_Chat_ID }) {
         const { endpoint, field } = getUploadTarget(file);
-        const formData = createTelegramFormData(env.TG_Chat_ID, field, file);
+        const formData = createTelegramFormData(chatId, field, file);
 
         const result = await sendToTelegram(formData, endpoint, env);
         if (!result.success) {
@@ -28,7 +32,15 @@ export const telegramProvider = {
             throw new Error('Failed to get file ID');
         }
 
-        return `${fileId}.${fileExtension}`;
+        return {
+            id: `${fileId}.${fileExtension}`,
+            source: {
+                provider: 'telegram',
+                chatId: String(chatId),
+                ...(Number.isInteger(result.data.result?.message_id)
+                    ? { messageId: result.data.result.message_id } : {}),
+            },
+        };
     },
 
     async fetchFile(env, request, url, fileId) {

@@ -274,6 +274,12 @@ footer a:hover { opacity: .75; }
   <div class="main">
     <div id="setup-notice" role="status" aria-live="polite"></div>
 
+    <div style="padding: 8px 0">
+      <label for="upload-album">上傳至相簿</label>
+      <select id="upload-album" style="font: inherit; padding: 6px; border-radius: 8px">
+        <option value="default">預設相簿</option>
+      </select>
+    </div>
     <div class="board">
       <div class="card uploader" id="dropzone" role="button" tabindex="0" aria-label="选择、拖拽或粘贴文件上传">
         <div class="inner">
@@ -326,6 +332,21 @@ footer a:hover { opacity: .75; }
   // Same icon as the toolbar copy button, reused for the per-row control.
   var TICK_ICON = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5 10-11"/></svg>';
   var COPY_ICON = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11.5" height="11.5" rx="2.2"/><path d="M5.5 15.5H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h9A1.5 1.5 0 0 1 15.5 5v.5"/></svg>';
+
+  var uploadAlbum = document.getElementById('upload-album');
+  fetch('/api/manage/albums', { credentials: 'include' }).then(function (r) {
+    if (!r.ok) return null;
+    return r.json();
+  }).then(function (data) {
+    if (!data || !Array.isArray(data.albums)) return;
+    uploadAlbum.innerHTML = '';
+    data.albums.forEach(function (album) {
+      var option = document.createElement('option');
+      option.value = album.id;
+      option.textContent = album.name;
+      uploadAlbum.appendChild(option);
+    });
+  }).catch(function () {});
 
   var MAX_CONCURRENT = 3;
   var uploaded = [];        // { url, fileName }
@@ -457,7 +478,7 @@ footer a:hover { opacity: .75; }
   function enqueueFiles(fileList) {
     Array.prototype.forEach.call(fileList, function (file) {
       var item = createQueueItem(file);
-      pending.push({ file: file, item: item });
+      pending.push({ file: file, item: item, albumId: uploadAlbum.value || 'default' });
     });
     updateCount();
     pumpQueue();
@@ -467,7 +488,7 @@ footer a:hover { opacity: .75; }
     while (activeUploads < MAX_CONCURRENT && pending.length) {
       var next = pending.shift();
       activeUploads++;
-      uploadFile(next.file, next.item);
+      uploadFile(next.file, next.item, next.albumId);
     }
   }
 
@@ -516,9 +537,10 @@ footer a:hover { opacity: .75; }
     return { root: item, meta: meta, bar: progress.firstChild };
   }
 
-  function uploadFile(file, item) {
+  function uploadFile(file, item, albumId) {
     var formData = new FormData();
     formData.append('file', file);
+    formData.append('albumId', albumId);
 
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/upload');

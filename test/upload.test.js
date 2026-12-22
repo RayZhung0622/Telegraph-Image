@@ -73,6 +73,28 @@ describe('upload function', function () {
     assert.ok(Number.isFinite(stored.metadata.TimeStamp));
   });
 
+  it('uploads to the selected album channel and records the source message', async function () {
+    const { onRequestPost } = await import('../functions/upload.js');
+    const { createAlbum } = await import('../functions/utils/albums.js');
+    const img_url = createMockKV();
+    const album = await createAlbum({ img_url }, '旅行', '-100456');
+    const form = new FormData();
+    form.append('file', new File(['image'], 'trip.png', { type: 'image/png' }));
+    form.append('albumId', album.id);
+    fetchMock = installFetchMock(async (input, init) => {
+      assert.strictEqual(init.body.get('chat_id'), '-100456');
+      return Response.json({ ok: true, result: { message_id: 42, photo: [{ file_id: 'trip-id', file_size: 5 }] } });
+    });
+    const res = await onRequestPost(makeContext({
+      request: new Request('https://example.com/upload', { method: 'POST', body: form }),
+      env: { disable_telemetry: 'true', TG_Bot_Token: 'test-token', TG_Chat_ID: '-100123', img_url },
+    }));
+    assert.strictEqual(res.status, 200);
+    const metadata = img_url.snapshot('trip-id.png').metadata;
+    assert.deepStrictEqual(metadata.albumIds, [album.id]);
+    assert.deepStrictEqual(metadata.source, { provider: 'telegram', chatId: '-100456', messageId: 42 });
+  });
+
   it('retries failed image uploads as documents', async function () {
     const { onRequestPost } = await import('../functions/upload.js');
 
