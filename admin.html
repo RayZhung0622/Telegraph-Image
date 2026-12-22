@@ -217,6 +217,7 @@
     <button id="deleteAlbum" type="button" hidden>刪除相簿</button>
     <button id="selectPhotos" type="button">批量選取</button>
     <button id="bulkAdd" type="button" hidden>加入相簿</button>
+    <button id="bulkTrash" type="button" hidden>批量移到垃圾桶</button>
     <button id="uploadButton" type="button">＋ 上傳</button>
     <input id="uploadInput" type="file" multiple accept="image/*" hidden>
   </div>
@@ -633,6 +634,9 @@
     var button = document.getElementById('bulkAdd');
     button.hidden = !selecting;
     button.disabled = !selectedPhotos.size;
+    var trashButton = document.getElementById('bulkTrash');
+    trashButton.hidden = !selecting;
+    trashButton.disabled = !selectedPhotos.size;
     document.getElementById('selectAll').hidden = !selecting;
     document.getElementById('selectAll').textContent = selectedPhotos.size && allSelected ? '全不選' : '全選';
     document.getElementById('renameAlbum').hidden = albumView.value.indexOf('album:') !== 0;
@@ -690,6 +694,23 @@
       body: JSON.stringify({ id: id, name: name.trim() }) }).then(loadAlbums)
       .then(function () { toast('已更改相簿名稱'); })
       .catch(function () { toast('更名失敗，請確認名稱未重複'); });
+  });
+
+  document.getElementById('bulkTrash').addEventListener('click', async function () {
+    var photos = Array.from(selectedPhotos);
+    if (!photos.length || !confirm('將選取的 ' + photos.length + ' 張照片移到垃圾桶？30 天內可以還原。')) return;
+    var button = document.getElementById('bulkTrash');
+    button.disabled = true;
+    var failed = 0;
+    for (var i = 0; i < photos.length; i++) {
+      button.textContent = '移動中 ' + (i + 1) + '/' + photos.length;
+      try { await post('delete/' + enc(photos[i])); }
+      catch (e) { failed++; }
+    }
+    button.textContent = '批量移到垃圾桶';
+    selecting = false; document.body.classList.remove('selecting');
+    resetView();
+    toast(failed ? '有 ' + failed + ' 張移動失敗，請重新選取重試' : '已移到垃圾桶');
   });
 
   document.getElementById('bulkAdd').addEventListener('click', function () { openAlbums(null); });
