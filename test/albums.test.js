@@ -76,3 +76,23 @@ describe('album membership and trash', function () {
     assert.strictEqual(kv.snapshot('photo.jpg'), undefined);
   });
 });
+
+describe('bulk albums and unassigned photos', function () {
+  it('adds memberships without removing existing ones and deletes only the album', async function () {
+    const a = await import('../functions/utils/albums.js');
+    const kv = createMockKV({ 'a.jpg': {}, 'b.jpg': { albumIds: [] } });
+    const env = { img_url: kv };
+    const album = await a.createAlbum(env, '旅行');
+    const results = await a.addPhotosToAlbums(env, ['a.jpg', 'b.jpg'], [album.id]);
+    assert.ok(results.every(r => r.success));
+    assert.deepStrictEqual(kv.snapshot('a.jpg').metadata.albumIds, ['default', album.id]);
+    await a.deleteAlbum(env, album.id);
+    assert.ok(kv.snapshot('a.jpg'));
+    assert.ok(kv.snapshot('b.jpg'));
+    const { onRequest } = await import('../functions/api/manage/list.js');
+    const res = await onRequest(makeContext({ env,
+      request: new Request('https://example.com/api/manage/list?view=unassigned') }));
+    assert.deepStrictEqual((await res.json()).keys.map(k => k.name), ['b.jpg']);
+    await assert.rejects(() => a.deleteAlbum(env, 'default'));
+  });
+});

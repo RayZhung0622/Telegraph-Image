@@ -75,3 +75,29 @@ export async function restorePhoto(env, id) {
 export function trashExpired(metadata, now = Date.now()) {
   return isTrashed(metadata) && now - metadata.trashedAt >= TRASH_RETENTION_MS;
 }
+
+export async function deleteAlbum(env, id) {
+  if (id === DEFAULT_ALBUM) throw new Error('預設相簿無法刪除');
+  const albums = await listAlbums(env);
+  if (!albums.some(a => a.id === id)) throw new Error('找不到相簿');
+  await env.img_url.put(CATALOG_KEY, JSON.stringify(albums.slice(1).filter(a => a.id !== id)));
+}
+
+export async function addPhotosToAlbums(env, photoIds, albumIds) {
+  if (!Array.isArray(photoIds) || !photoIds.length || photoIds.length > 100 ||
+      photoIds.some(id => typeof id !== 'string') ||
+      !Array.isArray(albumIds) || !albumIds.length || albumIds.some(id => typeof id !== 'string')) {
+    throw new Error('請選擇照片及相簿，每批最多 100 張');
+  }
+  const known = new Set((await listAlbums(env)).map(a => a.id));
+  if (albumIds.some(id => !known.has(id))) throw new Error('找不到相簿');
+  const results = [];
+  for (const id of new Set(photoIds)) {
+    const metadata = await getMetadata(env, id);
+    if (!metadata || isTrashed(metadata)) { results.push({ id, success: false }); continue; }
+    const ids = [...new Set([...photoAlbums(metadata).filter(a => known.has(a)), ...albumIds])];
+    await putMetadata(env, id, { ...metadata, albumIds: ids });
+    results.push({ id, success: true });
+  }
+  return results;
+}

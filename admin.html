@@ -47,6 +47,9 @@
     font: inherit; padding: 8px 12px; border: 0; border-radius: 12px;
     background: rgba(255,255,255,.8); color: #333a4d; cursor: pointer;
   }
+  .selectCheck { display: none; position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; z-index: 2; }
+  body.selecting .selectCheck { display: block; }
+  body.selecting .more { display: none; }
   #albumDialog { border: 0; border-radius: 18px; min-width: 250px; color: #333a4d; }
   #albumDialog::backdrop { background: rgba(0,0,0,.35); }
   #albumChoices { display: grid; gap: 10px; max-height: 50vh; overflow: auto; margin: 16px 0; }
@@ -201,9 +204,13 @@
   <div id="albumBar">
     <select id="albumView" aria-label="照片分類">
       <option value="all">所有照片</option>
+      <option value="unassigned">不在相簿中</option>
       <option value="trash">垃圾桶</option>
     </select>
     <button id="newAlbum" type="button">建立相簿</button>
+    <button id="deleteAlbum" type="button" hidden>刪除相簿</button>
+    <button id="selectPhotos" type="button">批量選取</button>
+    <button id="bulkAdd" type="button" hidden>加入相簿</button>
   </div>
   <dialog id="albumDialog">
     <form method="dialog">
@@ -251,6 +258,9 @@
   var albumChoices = document.getElementById('albumChoices');
   var albums = [{ id: 'default', name: '預設相簿' }];
   var editingItem = null;
+  var selecting = false;
+  var selectedPhotos = new Set();
+  var bulkEditing = false;
   var generation = 0;
 
   /* ---------- 小工具 ---------- */
@@ -345,6 +355,16 @@
     more.innerHTML = DOTS;
     more.addEventListener('click', function (e) { e.stopPropagation(); openMenu(item, more); });
 
+    var check = document.createElement('input');
+    check.type = 'checkbox'; check.className = 'selectCheck';
+    check.setAttribute('aria-label', '選取照片');
+    check.checked = selectedPhotos.has(name);
+    check.addEventListener('click', function (e) { e.stopPropagation(); });
+    check.addEventListener('change', function () {
+      if (check.checked) selectedPhotos.add(name); else selectedPhotos.delete(name);
+      updateSelection();
+    });
+    el.appendChild(check);
     item.ready = loadImage(item);
     el.appendChild(badges);
     el.appendChild(more);
@@ -530,6 +550,7 @@
       }
       option('all', '所有照片');
       albums.forEach(function (a) { option('album:' + a.id, a.name); });
+      option('unassigned', '不在相簿中');
       option('trash', '垃圾桶');
       albumView.value = Array.from(albumView.options).some(function (o) { return o.value === selected; }) ? selected : 'all';
     });
@@ -537,14 +558,17 @@
 
   function resetView() {
     generation++;
+    if (albumView.value === 'trash') { selecting = false; document.body.classList.remove('selecting'); }
+    selectedPhotos.clear(); updateSelection();
     items = []; cursor = null; loading = false; done = false; fatal = false;
     closeMenu(); relayout(true); loadMore();
   }
 
   function openAlbums(item) {
+    bulkEditing = !item;
     editingItem = item;
     albumChoices.innerHTML = '';
-    var selected = Array.isArray(item.meta.albumIds) ? item.meta.albumIds : ['default'];
+    var selected = bulkEditing ? [] : (Array.isArray(item.meta.albumIds) ? item.meta.albumIds : ['default']);
     albums.forEach(function (a) {
       var label = document.createElement('label');
       var cb = document.createElement('input');
@@ -556,15 +580,61 @@
   }
 
   document.getElementById('saveAlbums').addEventListener('click', function () {
+    var ids = Array.from(albumChoices.querySelectorAll('input:checked')).map(function (c) { return c.value; });
+    if (bulkEditing) {
+      if (!ids.length) return;
+      var photos = Array.from(selectedPhotos);
+      var batches = [];
+      for (var i = 0; i < photos.length; i += 100) batches.push(photos.slice(i, i + 100));
+      var failed = 0;
+      batches.reduce(function (chain, batch) {
+        return chain.then(function () {
+          return post('bulkAlbums', { photoIds: batch, albumIds: ids }).then(function (data) {
+            failed += data.results.filter(function (r) { return !r.success; }).length;
+          }).catch(function () { failed += batch.length; });
+        });
+      }, Promise.resolve()).then(function () {
+        albumDialog.close(); bulkEditing = false;
+        selecting = false; document.body.classList.remove('selecting');
+        resetView(); toast(failed ? '有 ' + failed + ' 張更新失敗' : '已批量加入相簿');
+      });
+      return;
+    }
     if (!editingItem) return;
     var item = editingItem;
-    var ids = Array.from(albumChoices.querySelectorAll('input:checked')).map(function (c) { return c.value; });
     post('photoAlbums/' + enc(item.name), { albumIds: ids }).then(function (d) {
       item.meta = d.metadata;
       albumDialog.close(); editingItem = null;
       toast('已更新相簿');
       if (albumView.value.indexOf('album:') === 0) resetView();
     }).catch(function () { toast('更新相簿失敗'); });
+  });
+
+  function updateSelection() {
+    document.getElementById('selectPhotos').textContent = selecting ? '取消選取' : '批量選取';
+    var button = document.getElementById('bulkAdd');
+    button.hidden = !selecting;
+    button.disabled = !selectedPhotos.size || selectedPhotos.size > 10000;
+    button.textContent = '加入相簿（' + selectedPhotos.size + '）';
+    document.getElementById('deleteAlbum').hidden = albumView.value.indexOf('album:') !== 0 || albumView.value === 'album:default';
+    document.getElementById('selectPhotos').hidden = albumView.value === 'trash';
+  }
+  document.getElementById('selectPhotos').addEventListener('click', function () {
+    selecting = !selecting;
+    document.body.classList.toggle('selecting', selecting);
+    selectedPhotos.clear();
+    document.querySelectorAll('.selectCheck').forEach(function (c) { c.checked = false; });
+    updateSelection();
+  });
+  document.getElementById('bulkAdd').addEventListener('click', function () { openAlbums(null); });
+  document.getElementById('deleteAlbum').addEventListener('click', function () {
+    var id = albumView.value.slice(6);
+    var album = albums.find(function (a) { return a.id === id; });
+    if (!album || !confirm('刪除「' + album.name + '」？照片會保留在所有照片中。')) return;
+    api('albums', { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id }) }).then(loadAlbums).then(function () {
+        albumView.value = 'all'; resetView(); toast('已刪除相簿');
+      }).catch(function () { toast('刪除相簿失敗'); });
   });
 
   document.getElementById('newAlbum').addEventListener('click', function () {
@@ -636,6 +706,7 @@
     var view = albumView.value;
     var url = './api/manage/list?limit=100' + (cursor ? '&cursor=' + enc(cursor) : '')
       + (view === 'trash' ? '&view=trash' : '')
+      + (view === 'unassigned' ? '&view=unassigned' : '')
       + (view.indexOf('album:') === 0 ? '&album=' + enc(view.slice(6)) : '');
 
     fetch(url, { credentials: 'include' })
@@ -706,7 +777,7 @@
     .catch(function () {});
 
   relayout(true);
-  loadAlbums().catch(function () { toast('無法載入相簿分類'); }).then(loadMore);
+  loadAlbums().catch(function () { toast('無法載入相簿分類'); }).then(function () { updateSelection(); loadMore(); });
 })();
 </script>
 </body>
