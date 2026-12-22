@@ -96,3 +96,17 @@ describe('bulk albums and unassigned photos', function () {
     await assert.rejects(() => a.deleteAlbum(env, 'default'));
   });
 });
+
+describe('album renaming', function () {
+  it('renames default and custom albums without changing membership', async function () {
+    const a = await import('../functions/utils/albums.js');
+    const kv = createMockKV({ 'a.jpg': { albumIds: ['default'] } });
+    const env = { img_url: kv };
+    const album = await a.createAlbum(env, '旅行');
+    await a.renameAlbum(env, 'default', '日常');
+    await a.renameAlbum(env, album.id, '旅遊');
+    assert.deepStrictEqual((await a.listAlbums(env)).map(x => x.name), ['日常', '旅遊']);
+    assert.deepStrictEqual(kv.snapshot('a.jpg').metadata.albumIds, ['default']);
+    await assert.rejects(() => a.renameAlbum(env, album.id, '日常'));
+  });
+});

@@ -1,8 +1,15 @@
 import { jsonResponse } from '../../utils/http.js';
-import { listAlbums, createAlbum, deleteAlbum } from '../../utils/albums.js';
+import { listAlbums, createAlbum, deleteAlbum, renameAlbum } from '../../utils/albums.js';
 
 export async function onRequest({ request, env }) {
   if (request.method === 'GET') return jsonResponse({ albums: await listAlbums(env) });
+  if (request.method === 'PATCH') {
+    try {
+      const { id, name } = await request.json();
+      await renameAlbum(env, id, name);
+      return jsonResponse({ success: true });
+    } catch (error) { return jsonResponse({ error: error.message }, { status: 400 }); }
+  }
   if (request.method === 'DELETE') {
     try {
       const { id } = await request.json();

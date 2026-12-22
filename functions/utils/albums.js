@@ -8,7 +8,8 @@ const CATALOG_KEY = 'albums:catalog';
 export async function listAlbums(env) {
   const entry = await env.img_url.getWithMetadata(CATALOG_KEY);
   const custom = entry?.value ? JSON.parse(entry.value) : [];
-  return [{ id: DEFAULT_ALBUM, name: '預設相簿' }, ...custom];
+  const defaultName = await env.img_url.getWithMetadata('albums:default-name');
+  return [{ id: DEFAULT_ALBUM, name: defaultName?.value || '預設相簿' }, ...custom];
 }
 
 export async function createAlbum(env, name, channelId = '') {
@@ -18,8 +19,9 @@ export async function createAlbum(env, name, channelId = '') {
   if (typeof channelId !== 'string' || (channelId.trim() && !/^(?:-?\d+|@[A-Za-z0-9_]{5,})$/.test(channelId.trim()))) {
     throw new Error('頻道 ID 格式錯誤');
   }
+  name = name.trim().normalize('NFC');
   const albums = await listAlbums(env);
-  if (albums.some(a => a.name === name.trim())) throw new Error('相簿名稱已存在');
+  if (albums.some(a => a.name.normalize('NFC') === name)) throw new Error('相簿名稱已存在');
   const album = { id: crypto.randomUUID(), name: name.trim(), ...(channelId.trim() ? { channelId: channelId.trim() } : {}) };
   await env.img_url.put(CATALOG_KEY, JSON.stringify([...albums.slice(1), album]));
   return album;
@@ -100,4 +102,16 @@ export async function addPhotosToAlbums(env, photoIds, albumIds) {
     results.push({ id, success: true });
   }
   return results;
+}
+
+export async function renameAlbum(env, id, name) {
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) throw new Error('相簿名稱須為 1 至 80 個字元');
+  const albums = await listAlbums(env);
+  if (!albums.some(a => a.id === id)) throw new Error('找不到相簿');
+  if (albums.some(a => a.id !== id && a.name === name.trim())) throw new Error('相簿名稱已存在');
+  if (id === DEFAULT_ALBUM) {
+    await env.img_url.put('albums:default-name', name.trim());
+  } else {
+    await env.img_url.put(CATALOG_KEY, JSON.stringify(albums.slice(1).map(a => a.id === id ? { ...a, name: name.trim() } : a)));
+  }
 }
