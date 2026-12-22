@@ -1,0 +1,911 @@
+diff --git "a/ALBUMS-\344\275\277\347\224\250\350\252\252\346\230\216.md" "b/ALBUMS-\344\275\277\347\224\250\350\252\252\346\230\216.md"
+new file mode 100644
+index 0000000..a2597dc
+--- /dev/null
++++ "b/ALBUMS-\344\275\277\347\224\250\350\252\252\346\230\216.md"
+@@ -0,0 +1,19 @@
++# 私人相簿使用說明
++
++## 分類
++
++管理頁預設顯示所有照片。可建立相簿並依相簿篩選。照片選單的「加入相簿」提供勾選方塊，取消勾選即可移出該相簿。照片可以同時出現在多本相簿，原始檔案不會因此複製或搬移。
++
++既有照片在尚未設定分類時會出現在預設相簿。取消所有勾選的照片仍會出現在所有照片。
++
++## 上傳
++
++首頁可選擇上傳相簿。建立相簿時可填 Telegram 頻道 ID，留空則使用原本的預設頻道。新照片上傳至選定相簿的頻道，之後變更分類只更新索引。頻道須已允許現有 Bot 發文。
++
++## 垃圾桶
++
++移到垃圾桶後，照片會從所有照片及相簿清單隱藏。30 天內可還原原有分類。滿 30 天後，網站的照片索引與短連結對應會由 KV 到期清除。Telegram 頻道的原始照片會一直保留。網站保留少量刪除標記，避免舊圖片網址再次建立索引。
++
++## 驗證範圍
++
++本機單元測試涵蓋分類、垃圾桶、還原、保留期限與指定頻道上傳。實際 Telegram 頻道上傳、Cloudflare Pages 執行及 Safari 操作仍需在部署後驗證。KV 更新具有最終一致性，短時間內不同位置可能看到較舊的資料。大量同時編輯也可能覆蓋彼此的更新。
+diff --git a/admin.html b/admin.html
+index 545ae55..ace2f22 100644
+--- a/admin.html
++++ b/admin.html
+@@ -42,6 +42,15 @@
+   }
+   #logout[hidden] { display: none; }
+   #wrap { padding: 8px 16px 16px; }
++  #albumBar { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 16px; }
++  #albumBar select, #albumBar button, #albumDialog button {
++    font: inherit; padding: 8px 12px; border: 0; border-radius: 12px;
++    background: rgba(255,255,255,.8); color: #333a4d; cursor: pointer;
++  }
++  #albumDialog { border: 0; border-radius: 18px; min-width: 250px; color: #333a4d; }
++  #albumDialog::backdrop { background: rgba(0,0,0,.35); }
++  #albumChoices { display: grid; gap: 10px; max-height: 50vh; overflow: auto; margin: 16px 0; }
++  #menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+ 
+   /* 瀑布流:幾欄就幾個直排容器,照片用一般排版流動,不用絕對定位,切分頁也不會跑版 */
+   #wall { display: flex; gap: 12px; align-items: flex-start; }
+@@ -189,6 +198,21 @@
+     <span id="count">相簿</span>
+     <button id="logout" type="button" hidden>登出</button>
+   </div>
++  <div id="albumBar">
++    <select id="albumView" aria-label="照片分類">
++      <option value="all">所有照片</option>
++      <option value="trash">垃圾桶</option>
++    </select>
++    <button id="newAlbum" type="button">建立相簿</button>
++  </div>
++  <dialog id="albumDialog">
++    <form method="dialog">
++      <h3>加入相簿</h3>
++      <div id="albumChoices"></div>
++      <button value="cancel">取消</button>
++      <button id="saveAlbums" type="button">儲存</button>
++    </form>
++  </dialog>
+   <div id="wrap">
+     <div id="wall"></div>
+     <div id="status"></div>
+@@ -222,6 +246,12 @@
+   var colCount = 0, colWidth = 0;
+   var cursor = null, loading = false, done = false, fatal = false;
+   var menuItem = null;
++  var albumView = document.getElementById('albumView');
++  var albumDialog = document.getElementById('albumDialog');
++  var albumChoices = document.getElementById('albumChoices');
++  var albums = [{ id: 'default', name: '預設相簿' }];
++  var editingItem = null;
++  var generation = 0;
+ 
+   /* ---------- 小工具 ---------- */
+   function enc(s) { return encodeURIComponent(s); }
+@@ -235,8 +265,8 @@
+   }
+ 
+   // 呼叫後台 API;401 代表要登入
+-  function api(path) {
+-    return fetch('./api/manage/' + path, { credentials: 'include' }).then(function (r) {
++  function api(path, options) {
++    return fetch('./api/manage/' + path, Object.assign({ credentials: 'include' }, options || {})).then(function (r) {
+       if (r.status === 401) { location.href = './api/manage/login'; throw new Error('401'); }
+       if (!r.ok) throw new Error(String(r.status));
+       return r;
+@@ -389,17 +419,34 @@
+   /* ---------- ⋯ 選單 ---------- */
+   function buildMenu(item) {
+     var m = item.meta || {};
+-    var white = m.ListType === 'White', block = m.ListType === 'Block';
+-    var h = '<div class="title" title="' + displayName(item).replace(/"/g, '&quot;') + '"></div>';
+-    h += '<button data-act="copy">複製連結</button>';
+-    h += '<button data-act="rename">重新命名…</button>';
+-    h += '<button data-act="like">' + (m.liked ? '取消收藏' : '收藏') + '</button>';
+-    h += '<button data-act="white"' + (white ? ' disabled' : '') + '>' + (white ? '已在白名單' : '加入白名單') + '</button>';
+-    h += '<button data-act="block"' + (block ? ' disabled' : '') + '>' + (block ? '已在黑名單' : '加入黑名單') + '</button>';
+-    if (item.broken) h += '<button data-act="retry">重新載入</button>';
+-    h += '<hr><button data-act="delete" class="danger">刪除紀錄</button>';
+-    menu.innerHTML = h;
++    menu.innerHTML = '<div class="title"></div>';
+     menu.querySelector('.title').textContent = displayName(item);
++    if (albumView.value === 'trash') {
++      var remaining = Math.max(0, Math.ceil((30 * 86400000 - (Date.now() - m.trashedAt)) / 86400000));
++      var note = document.createElement('div');
++      note.className = 'title';
++      note.textContent = '距自動清除約 ' + remaining + ' 天';
++      menu.appendChild(note);
++    }
++    function action(id, label, danger) {
++      var b = document.createElement('button');
++      b.dataset.act = id;
++      b.textContent = label;
++      if (danger) b.className = 'danger';
++      menu.appendChild(b);
++    }
++    if (albumView.value === 'trash') {
++      action('restore', '還原照片');
++      return;
++    }
++    action('copy', '複製連結');
++    action('rename', '重新命名…');
++    action('like', m.liked ? '取消收藏' : '收藏');
++    action('download', '下載');
++    action('albums', '加入相簿…');
++    if (item.broken) action('retry', '重新載入');
++    menu.appendChild(document.createElement('hr'));
++    action('delete', '移到垃圾桶', true);
+   }
+ 
+   function openMenu(item, btn) {
+@@ -423,7 +470,8 @@
+     if (!b || b.disabled || !menuItem) return;
+     var item = menuItem;
+     closeMenu();
+-    ({ copy: doCopy, rename: doRename, like: doLike, white: doWhite, block: doBlock, retry: retry, 'delete': doDelete })[b.dataset.act](item);
++    ({ copy: doCopy, rename: doRename, like: doLike, download: doDownload, albums: openAlbums,
++       retry: retry, 'delete': doDelete, restore: doRestore })[b.dataset.act](item);
+   });
+   document.addEventListener('click', function (e) { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); });
+   window.addEventListener('scroll', function () { if (!menu.hidden) closeMenu(); }, { passive: true });
+@@ -466,30 +514,92 @@
+       .catch(function (e) { if (e.message !== '401') toast(e.message === '404' ? '找不到這筆紀錄' : '操作失敗'); });
+   }
+ 
+-  function setList(item, kind, ask, done) {
+-    if (!confirm(ask)) return;
+-    api(kind + '/' + enc(item.name))
+-      .then(function (r) { return r.json(); })
+-      .then(function (m) { if (m) item.meta = m; renderBadges(item); toast(done); })
+-      .catch(function (e) { if (e.message !== '401') toast('操作失敗,請檢查網路'); });
++  function post(path, body) {
++    return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
++      body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
++  }
++
++  function loadAlbums() {
++    return api('albums').then(function (r) { return r.json(); }).then(function (data) {
++      albums = data.albums;
++      var selected = albumView.value;
++      albumView.innerHTML = '';
++      function option(value, name) {
++        var o = document.createElement('option');
++        o.value = value; o.textContent = name; albumView.appendChild(o);
++      }
++      option('all', '所有照片');
++      albums.forEach(function (a) { option('album:' + a.id, a.name); });
++      option('trash', '垃圾桶');
++      albumView.value = Array.from(albumView.options).some(function (o) { return o.value === selected; }) ? selected : 'all';
++    });
++  }
++
++  function resetView() {
++    generation++;
++    items = []; cursor = null; loading = false; done = false; fatal = false;
++    closeMenu(); relayout(true); loadMore();
++  }
++
++  function openAlbums(item) {
++    editingItem = item;
++    albumChoices.innerHTML = '';
++    var selected = Array.isArray(item.meta.albumIds) ? item.meta.albumIds : ['default'];
++    albums.forEach(function (a) {
++      var label = document.createElement('label');
++      var cb = document.createElement('input');
++      cb.type = 'checkbox'; cb.value = a.id; cb.checked = selected.includes(a.id);
++      label.appendChild(cb); label.appendChild(document.createTextNode(' ' + a.name));
++      albumChoices.appendChild(label);
++    });
++    albumDialog.showModal();
++  }
++
++  document.getElementById('saveAlbums').addEventListener('click', function () {
++    if (!editingItem) return;
++    var item = editingItem;
++    var ids = Array.from(albumChoices.querySelectorAll('input:checked')).map(function (c) { return c.value; });
++    post('photoAlbums/' + enc(item.name), { albumIds: ids }).then(function (d) {
++      item.meta = d.metadata;
++      albumDialog.close(); editingItem = null;
++      toast('已更新相簿');
++      if (albumView.value.indexOf('album:') === 0) resetView();
++    }).catch(function () { toast('更新相簿失敗'); });
++  });
++
++  document.getElementById('newAlbum').addEventListener('click', function () {
++    var name = prompt('新相簿名稱');
++    if (!name || !name.trim()) return;
++    var channelId = prompt('此相簿的 Telegram 頻道 ID（留空使用預設頻道）', '');
++    if (channelId === null) return;
++    post('albums', { name: name.trim(), channelId: channelId.trim() }).then(loadAlbums)
++      .then(function () { toast('已建立相簿'); })
++      .catch(function () { toast('建立相簿失敗，請確認名稱與頻道 ID'); });
++  });
++
++  function doDownload(item) {
++    fetch(item.url, { credentials: 'include' }).then(function (r) {
++      if (!r.ok) throw new Error('download');
++      return r.blob();
++    }).then(function (blob) {
++      var url = URL.createObjectURL(blob);
++      var a = document.createElement('a');
++      a.href = url; a.download = displayName(item); document.body.appendChild(a); a.click(); a.remove();
++      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
++    }).catch(function () { toast('下載失敗'); });
+   }
+-  function doWhite(item) { setList(item, 'white', '要加入白名單嗎?\n白名單的照片一定能被載入。', '已加入白名單'); }
+-  function doBlock(item) { setList(item, 'block', '要加入黑名單嗎?\n黑名單的照片,別人將無法載入。', '已加入黑名單'); }
+ 
+   function doDelete(item) {
+-    var msg = '要從相簿刪除這張照片的紀錄嗎?\n\n注意:這只會移除後台紀錄,不會刪掉 Telegram 裡的原始檔案。';
+-    if (!confirm(msg)) return;
+-    api('delete/' + enc(item.name))
+-      .then(function () {
+-        var i = items.indexOf(item);
+-        if (i > -1) items.splice(i, 1);
+-        var ci = cols.indexOf(item.el.parentNode);
+-        if (ci > -1) heights[ci] -= colWidth * item.ratio + GAP;
+-        if (item.el.parentNode) item.el.parentNode.removeChild(item.el);
+-        updateStatus();
+-        toast('已刪除紀錄');
+-      })
+-      .catch(function (e) { if (e.message !== '401') toast('刪除失敗,請檢查網路或登入狀態'); });
++    if (!confirm('將照片移到垃圾桶？可在垃圾桶還原。')) return;
++    post('delete/' + enc(item.name))
++      .then(function () { resetView(); toast('已移到垃圾桶'); })
++      .catch(function () { toast('移到垃圾桶失敗'); });
++  }
++
++  function doRestore(item) {
++    post('restore/' + enc(item.name))
++      .then(function () { resetView(); toast('已還原照片及相簿分類'); })
++      .catch(function () { toast('還原失敗'); });
+   }
+ 
+   /* ---------- 載入清單 ---------- */
+@@ -522,7 +632,11 @@
+     loading = true;
+     updateStatus();
+ 
+-    var url = './api/manage/list?limit=100' + (cursor ? '&cursor=' + enc(cursor) : '');
++    var currentGeneration = generation;
++    var view = albumView.value;
++    var url = './api/manage/list?limit=100' + (cursor ? '&cursor=' + enc(cursor) : '')
++      + (view === 'trash' ? '&view=trash' : '')
++      + (view.indexOf('album:') === 0 ? '&album=' + enc(view.slice(6)) : '');
+ 
+     fetch(url, { credentials: 'include' })
+       .then(function (r) {
+@@ -531,17 +645,19 @@
+         return r.json();
+       })
+       .then(function (data) {
++        if (currentGeneration !== generation) return;
+         cursor = data.list_complete ? null : data.cursor;
+         if (!cursor) done = true;
+         var keys = (data.keys || []).filter(function (k) { return !SKIP.test(k.name); });
+         var batch = keys.map(function (k) { return makeCard(k.name, k.metadata); });
+         return Promise.all(batch.map(function (b) { return b.ready; })).then(function () {
++          if (currentGeneration !== generation) return;
+           batch.forEach(function (it) { items.push(it); });
+           if (cols.length) { batch.forEach(place); } else { relayout(true); }
+         });
+       })
+       .catch(function (e) {
+-        if (e.message === '401') return;
++        if (currentGeneration !== generation || e.message === '401') return;
+         if (e.message === '403' || e.message === '404' || e.message === '500') {
+           showFatal('相簿還沒啟用:請確認 Cloudflare Pages 已綁定 KV(變數名稱 img_url),並重新部署');
+         } else {
+@@ -549,6 +665,7 @@
+         }
+       })
+       .then(function () {
++        if (currentGeneration !== generation) return;
+         loading = false;
+         updateStatus();
+         if (!done && !fatal && nearBottom()) loadMore(); // 畫面還沒填滿就繼續載
+@@ -564,6 +681,7 @@
+   });
+ 
+   /* ---------- 事件 ---------- */
++  albumView.addEventListener('change', resetView);
+   moreBtn.addEventListener('click', loadMore);
+   window.addEventListener('scroll', function () { if (nearBottom()) loadMore(); }, { passive: true });
+ 
+@@ -588,7 +706,7 @@
+     .catch(function () {});
+ 
+   relayout(true);
+-  loadMore();
++  loadAlbums().catch(function () { toast('無法載入相簿分類'); }).then(loadMore);
+ })();
+ </script>
+ </body>
+diff --git a/functions/api/manage/albums.js b/functions/api/manage/albums.js
+new file mode 100644
+index 0000000..bb82ec6
+--- /dev/null
++++ b/functions/api/manage/albums.js
+@@ -0,0 +1,13 @@
++import { jsonResponse } from '../../utils/http.js';
++import { listAlbums, createAlbum } from '../../utils/albums.js';
++
++export async function onRequest({ request, env }) {
++  if (request.method === 'GET') return jsonResponse({ albums: await listAlbums(env) });
++  if (request.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, { status: 405 });
++  try {
++    const { name, channelId } = await request.json();
++    return jsonResponse({ album: await createAlbum(env, name, channelId) }, { status: 201 });
++  } catch (error) {
++    return jsonResponse({ error: error.message }, { status: 400 });
++  }
++}
+diff --git a/functions/api/manage/delete/[id].js b/functions/api/manage/delete/[id].js
+index 16d05c3..a84a837 100644
+--- a/functions/api/manage/delete/[id].js
++++ b/functions/api/manage/delete/[id].js
+@@ -1,16 +1,7 @@
+-import { jsonResponse } from "../../../utils/http.js";
+-import { getMetadata } from "../../../utils/metadata.js";
+-import { deleteShortLink } from "../../../utils/shortlink.js";
++import { jsonResponse } from '../../../utils/http.js';
++import { moveToTrash } from '../../../utils/albums.js';
+ 
+-export async function onRequest(context) {
+-    const { env, params } = context;
+-
+-    const metadata = await getMetadata(env, params.id);
+-    await env.img_url.delete(params.id);
+-
+-    if (metadata?.shortId) {
+-        await deleteShortLink(env, metadata.shortId);
+-    }
+-
+-    return jsonResponse(params.id);
++export async function onRequest({ env, params }) {
++  const metadata = await moveToTrash(env, params.id);
++  return metadata ? jsonResponse({ success: true, metadata }) : jsonResponse({ error: '找不到照片' }, { status: 404 });
+ }
+diff --git a/functions/api/manage/list.js b/functions/api/manage/list.js
+index 1d01df8..11fe50d 100644
+--- a/functions/api/manage/list.js
++++ b/functions/api/manage/list.js
+@@ -1,22 +1,22 @@
+-import { jsonResponse } from "../../utils/http.js";
+-import { isInternalKey } from "../../utils/kv-keys.js";
++import { jsonResponse } from '../../utils/http.js';
++import { isInternalKey } from '../../utils/kv-keys.js';
++import { isTrashed, photoAlbums, trashExpired } from '../../utils/albums.js';
+ 
+-export async function onRequest(context) {
+-  const { request, env } = context;
++export async function onRequest({ request, env }) {
+   const url = new URL(request.url);
+-
+-  const raw = url.searchParams.get("limit");
+-  let limit = parseInt(raw || "100", 10);
++  let limit = parseInt(url.searchParams.get('limit') || '100', 10);
+   if (!Number.isFinite(limit) || limit <= 0) limit = 100;
+-  if (limit > 1000) limit = 1000;
+-
+-  const cursor = url.searchParams.get("cursor") || undefined;
+-  const prefix = url.searchParams.get("prefix") || undefined;
++  limit = Math.min(limit, 1000);
++  const cursor = url.searchParams.get('cursor') || undefined;
++  const prefix = url.searchParams.get('prefix') || undefined;
++  const album = url.searchParams.get('album');
++  const trash = url.searchParams.get('view') === 'trash';
+   const value = await env.img_url.list({ limit, cursor, prefix });
+-
+   return jsonResponse({
+     ...value,
+-    // Hide internal bookkeeping keys (short links, caches) from the file list
+-    keys: value.keys.filter(key => !isInternalKey(key.name)),
++    keys: value.keys.filter(key => !isInternalKey(key.name)
++      && !trashExpired(key.metadata)
++      && isTrashed(key.metadata) === trash
++      && (!album || photoAlbums(key.metadata).includes(album))),
+   });
+ }
+diff --git a/functions/api/manage/photoAlbums/[id].js b/functions/api/manage/photoAlbums/[id].js
+new file mode 100644
+index 0000000..a3c8f2f
+--- /dev/null
++++ b/functions/api/manage/photoAlbums/[id].js
+@@ -0,0 +1,13 @@
++import { jsonResponse } from '../../../utils/http.js';
++import { setPhotoAlbums } from '../../../utils/albums.js';
++
++export async function onRequest({ request, env, params }) {
++  if (request.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, { status: 405 });
++  try {
++    const { albumIds } = await request.json();
++    const metadata = await setPhotoAlbums(env, params.id, albumIds);
++    return metadata ? jsonResponse({ metadata }) : jsonResponse({ error: '找不到照片' }, { status: 404 });
++  } catch (error) {
++    return jsonResponse({ error: error.message }, { status: 400 });
++  }
++}
+diff --git a/functions/api/manage/restore/[id].js b/functions/api/manage/restore/[id].js
+new file mode 100644
+index 0000000..3bcc324
+--- /dev/null
++++ b/functions/api/manage/restore/[id].js
+@@ -0,0 +1,8 @@
++import { jsonResponse } from '../../../utils/http.js';
++import { restorePhoto } from '../../../utils/albums.js';
++
++export async function onRequest({ request, env, params }) {
++  if (request.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, { status: 405 });
++  const metadata = await restorePhoto(env, params.id);
++  return metadata ? jsonResponse({ metadata }) : jsonResponse({ error: '找不到垃圾桶照片' }, { status: 404 });
++}
+diff --git a/functions/file/[id].js b/functions/file/[id].js
+index 71578c8..d0b0808 100644
+--- a/functions/file/[id].js
++++ b/functions/file/[id].js
+@@ -45,6 +45,7 @@ export async function onRequest(context) {
+     }
+ 
+     const metadata = await getOrCreateMetadata(env, fileId);
++    if (!metadata) return new Response('Not Found', { status: 404 });
+ 
+     // Handle based on ListType and Label
+     if (isWhitelisted(metadata)) {
+diff --git a/functions/storage/telegram.js b/functions/storage/telegram.js
+index 6c5af4d..00b0328 100644
+--- a/functions/storage/telegram.js
++++ b/functions/storage/telegram.js
+@@ -14,9 +14,13 @@ export const telegramProvider = {
+         validateTelegramConfig(env);
+     },
+ 
+-    async upload(env, file, { fileExtension }) {
++    async upload(env, file, options) {
++        return (await this.uploadWithDetails(env, file, options)).id;
++    },
++
++    async uploadWithDetails(env, file, { fileExtension, chatId = env.TG_Chat_ID }) {
+         const { endpoint, field } = getUploadTarget(file);
+-        const formData = createTelegramFormData(env.TG_Chat_ID, field, file);
++        const formData = createTelegramFormData(chatId, field, file);
+ 
+         const result = await sendToTelegram(formData, endpoint, env);
+         if (!result.success) {
+@@ -28,7 +32,15 @@ export const telegramProvider = {
+             throw new Error('Failed to get file ID');
+         }
+ 
+-        return `${fileId}.${fileExtension}`;
++        return {
++            id: `${fileId}.${fileExtension}`,
++            source: {
++                provider: 'telegram',
++                chatId: String(chatId),
++                ...(Number.isInteger(result.data.result?.message_id)
++                    ? { messageId: result.data.result.message_id } : {}),
++            },
++        };
+     },
+ 
+     async fetchFile(env, request, url, fileId) {
+diff --git a/functions/upload.js b/functions/upload.js
+index fb3a95c..b610052 100644
+--- a/functions/upload.js
++++ b/functions/upload.js
+@@ -4,6 +4,7 @@ import { jsonResponse } from "./utils/http.js";
+ import { createDefaultMetadata, putMetadata } from "./utils/metadata.js";
+ import { allocateShortId, isShortUrlsEnabled, putShortLink } from "./utils/shortlink.js";
+ import { getUploadProvider } from "./storage/index.js";
++import { DEFAULT_ALBUM, listAlbums } from "./utils/albums.js";
+ 
+ export async function onRequestPost(context) {
+     const { request, env } = context;
+@@ -31,7 +32,17 @@ export async function onRequestPost(context) {
+         const fileName = uploadFile.name;
+         const fileExtension = fileName.split('.').pop().toLowerCase();
+ 
+-        const longId = await provider.upload(env, uploadFile, { fileName, fileExtension });
++        const albumId = formData.get('albumId') || DEFAULT_ALBUM;
++        const album = env.img_url ? (await listAlbums(env)).find(item => item.id === albumId) : null;
++        if (env.img_url && !album) {
++            return jsonResponse({ error: '找不到相簿' }, { status: 400 });
++        }
++
++        const options = { fileName, fileExtension, ...(album?.channelId ? { chatId: album.channelId } : {}) };
++        const uploaded = provider.uploadWithDetails
++            ? await provider.uploadWithDetails(env, uploadFile, options)
++            : { id: await provider.upload(env, uploadFile, options) };
++        const longId = uploaded.id;
+         let shortId = null;
+ 
+         // 将文件信息保存到 KV 存储
+@@ -44,6 +55,8 @@ export async function onRequestPost(context) {
+                 fileName,
+                 fileSize: uploadFile.size,
+                 provider: provider.key,
++                albumIds: [albumId],
++                ...(uploaded.source ? { source: uploaded.source } : {}),
+                 ...(shortId ? { shortId } : {}),
+             }));
+ 
+diff --git a/functions/utils/albums.js b/functions/utils/albums.js
+new file mode 100644
+index 0000000..5c3bca2
+--- /dev/null
++++ b/functions/utils/albums.js
+@@ -0,0 +1,77 @@
++import { getMetadata, putMetadata, TRASH_RETENTION_MS, trashMarkerKey } from './metadata.js';
++import { putShortLink } from './shortlink.js';
++export { TRASH_RETENTION_MS } from './metadata.js';
++
++export const DEFAULT_ALBUM = 'default';
++const CATALOG_KEY = 'albums:catalog';
++
++export async function listAlbums(env) {
++  const entry = await env.img_url.getWithMetadata(CATALOG_KEY);
++  const custom = entry?.value ? JSON.parse(entry.value) : [];
++  return [{ id: DEFAULT_ALBUM, name: '預設相簿' }, ...custom];
++}
++
++export async function createAlbum(env, name, channelId = '') {
++  if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
++    throw new Error('相簿名稱須為 1 至 80 個字元');
++  }
++  if (typeof channelId !== 'string' || (channelId.trim() && !/^(?:-?\d+|@[A-Za-z0-9_]{5,})$/.test(channelId.trim()))) {
++    throw new Error('頻道 ID 格式錯誤');
++  }
++  const albums = await listAlbums(env);
++  if (albums.some(a => a.name === name.trim())) throw new Error('相簿名稱已存在');
++  const album = { id: crypto.randomUUID(), name: name.trim(), ...(channelId.trim() ? { channelId: channelId.trim() } : {}) };
++  await env.img_url.put(CATALOG_KEY, JSON.stringify([...albums.slice(1), album]));
++  return album;
++}
++
++export function photoAlbums(metadata) {
++  return Array.isArray(metadata?.albumIds) ? metadata.albumIds : [DEFAULT_ALBUM];
++}
++
++export function isTrashed(metadata) {
++  return Number.isFinite(metadata?.trashedAt);
++}
++
++export async function setPhotoAlbums(env, id, albumIds) {
++  if (!Array.isArray(albumIds) || albumIds.some(x => typeof x !== 'string')) {
++    throw new Error('相簿格式錯誤');
++  }
++  const known = new Set((await listAlbums(env)).map(a => a.id));
++  const ids = [...new Set(albumIds)];
++  if (ids.some(x => !known.has(x))) throw new Error('找不到相簿');
++  const metadata = await getMetadata(env, id);
++  if (!metadata) return null;
++  if (isTrashed(metadata)) throw new Error('請先還原照片');
++  const updated = { ...metadata, albumIds: ids };
++  await putMetadata(env, id, updated);
++  return updated;
++}
++
++export async function moveToTrash(env, id, now = Date.now()) {
++  const metadata = await getMetadata(env, id);
++  if (!metadata) return null;
++  if (isTrashed(metadata)) return metadata;
++  const updated = { ...metadata, trashedAt: now };
++  await env.img_url.put(trashMarkerKey(id), '1');
++  await putMetadata(env, id, updated);
++  if (metadata.shortId) {
++    const expiration = Math.ceil((now + TRASH_RETENTION_MS) / 1000);
++    await env.img_url.put('short:' + metadata.shortId, id, { metadata: { target: id }, expiration });
++  }
++  return updated;
++}
++
++export async function restorePhoto(env, id) {
++  const metadata = await getMetadata(env, id);
++  if (!metadata || !isTrashed(metadata) || trashExpired(metadata)) return null;
++  const { trashedAt, ...updated } = metadata;
++  await putMetadata(env, id, updated);
++  if (updated.shortId) await putShortLink(env, updated.shortId, id);
++  await env.img_url.delete(trashMarkerKey(id));
++  return updated;
++}
++
++export function trashExpired(metadata, now = Date.now()) {
++  return isTrashed(metadata) && now - metadata.trashedAt >= TRASH_RETENTION_MS;
++}
+diff --git a/functions/utils/metadata.js b/functions/utils/metadata.js
+index 7b1ae82..303a9a0 100644
+--- a/functions/utils/metadata.js
++++ b/functions/utils/metadata.js
+@@ -1,3 +1,6 @@
++export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
++export function trashMarkerKey(id) { return 'trash:' + id; }
++
+ export const LIST_TYPE = {
+   NONE: 'None',
+   WHITE: 'White',
+@@ -31,6 +34,9 @@ export function normalizeMetadata(metadata, id) {
+     fileSize: metadata.fileSize || 0,
+     ...(metadata.provider ? { provider: metadata.provider } : {}),
+     ...(metadata.shortId ? { shortId: metadata.shortId } : {}),
++    ...(Array.isArray(metadata.albumIds) ? { albumIds: metadata.albumIds } : {}),
++    ...(Number.isFinite(metadata.trashedAt) ? { trashedAt: metadata.trashedAt } : {}),
++    ...(metadata.source ? { source: metadata.source } : {}),
+   };
+ }
+ 
+@@ -43,16 +49,28 @@ export async function getOrCreateMetadata(env, id) {
+   const record = await env.img_url.getWithMetadata(id);
+ 
+   if (record?.metadata) {
++    if (Number.isFinite(record.metadata.trashedAt)
++        && Date.now() >= record.metadata.trashedAt + TRASH_RETENTION_MS) return null;
+     return normalizeMetadata(record.metadata, id);
+   }
+ 
++  const marker = await env.img_url.getWithMetadata(trashMarkerKey(id));
++  if (marker?.value) return null;
++
+   const metadata = createDefaultMetadata(id);
+   await putMetadata(env, id, metadata);
+   return metadata;
+ }
+ 
+ export async function putMetadata(env, id, metadata) {
+-  await env.img_url.put(id, '', { metadata });
++  const options = { metadata };
++  if (Number.isFinite(metadata.trashedAt)) {
++    const expires = Math.ceil((metadata.trashedAt + TRASH_RETENTION_MS) / 1000);
++    // KV requires an expiration at least 60 seconds in the future.
++    if (expires - Math.floor(Date.now() / 1000) < 60) return;
++    options.expiration = expires;
++  }
++  await env.img_url.put(id, '', options);
+ }
+ 
+ export async function updateMetadata(env, id, updater) {
+diff --git a/index.html b/index.html
+index c927d21..f1d8575 100644
+--- a/index.html
++++ b/index.html
+@@ -274,6 +274,12 @@ footer a:hover { opacity: .75; }
+   <div class="main">
+     <div id="setup-notice" role="status" aria-live="polite"></div>
+ 
++    <div style="padding: 8px 0">
++      <label for="upload-album">上傳至相簿</label>
++      <select id="upload-album" style="font: inherit; padding: 6px; border-radius: 8px">
++        <option value="default">預設相簿</option>
++      </select>
++    </div>
+     <div class="board">
+       <div class="card uploader" id="dropzone" role="button" tabindex="0" aria-label="选择、拖拽或粘贴文件上传">
+         <div class="inner">
+@@ -327,6 +333,21 @@ footer a:hover { opacity: .75; }
+   var TICK_ICON = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5 10-11"/></svg>';
+   var COPY_ICON = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11.5" height="11.5" rx="2.2"/><path d="M5.5 15.5H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h9A1.5 1.5 0 0 1 15.5 5v.5"/></svg>';
+ 
++  var uploadAlbum = document.getElementById('upload-album');
++  fetch('/api/manage/albums', { credentials: 'include' }).then(function (r) {
++    if (!r.ok) return null;
++    return r.json();
++  }).then(function (data) {
++    if (!data || !Array.isArray(data.albums)) return;
++    uploadAlbum.innerHTML = '';
++    data.albums.forEach(function (album) {
++      var option = document.createElement('option');
++      option.value = album.id;
++      option.textContent = album.name;
++      uploadAlbum.appendChild(option);
++    });
++  }).catch(function () {});
++
+   var MAX_CONCURRENT = 3;
+   var uploaded = [];        // { url, fileName }
+   var activeUploads = 0;
+@@ -457,7 +478,7 @@ footer a:hover { opacity: .75; }
+   function enqueueFiles(fileList) {
+     Array.prototype.forEach.call(fileList, function (file) {
+       var item = createQueueItem(file);
+-      pending.push({ file: file, item: item });
++      pending.push({ file: file, item: item, albumId: uploadAlbum.value || 'default' });
+     });
+     updateCount();
+     pumpQueue();
+@@ -467,7 +488,7 @@ footer a:hover { opacity: .75; }
+     while (activeUploads < MAX_CONCURRENT && pending.length) {
+       var next = pending.shift();
+       activeUploads++;
+-      uploadFile(next.file, next.item);
++      uploadFile(next.file, next.item, next.albumId);
+     }
+   }
+ 
+@@ -516,9 +537,10 @@ footer a:hover { opacity: .75; }
+     return { root: item, meta: meta, bar: progress.firstChild };
+   }
+ 
+-  function uploadFile(file, item) {
++  function uploadFile(file, item, albumId) {
+     var formData = new FormData();
+     formData.append('file', file);
++    formData.append('albumId', albumId);
+ 
+     var xhr = new XMLHttpRequest();
+     xhr.open('POST', '/upload');
+diff --git a/test/albums.test.js b/test/albums.test.js
+new file mode 100644
+index 0000000..9d60035
+--- /dev/null
++++ b/test/albums.test.js
+@@ -0,0 +1,78 @@
++const assert = require('assert');
++const { createMockKV, makeContext } = require('./helpers');
++
++describe('album membership and trash', function () {
++  it('preserves legacy photos in the default album and permits multiple memberships', async function () {
++    const a = await import('../functions/utils/albums.js');
++    const kv = createMockKV({ 'photo.jpg': { fileName: 'photo.jpg' } });
++    const env = { img_url: kv };
++    assert.deepStrictEqual(a.photoAlbums(kv.snapshot('photo.jpg').metadata), ['default']);
++    const album = await a.createAlbum(env, '旅行');
++    await a.setPhotoAlbums(env, 'photo.jpg', ['default', album.id]);
++    await a.setPhotoAlbums(env, 'photo.jpg', ['default']);
++    assert.deepStrictEqual(kv.snapshot('photo.jpg').metadata.albumIds, ['default']);
++    await assert.rejects(() => a.setPhotoAlbums(env, 'photo.jpg', ['unknown']));
++  });
++
++  it('restores original memberships and checks the retention period', async function () {
++    const a = await import('../functions/utils/albums.js');
++    const kv = createMockKV({ 'photo.jpg': { fileName: 'photo.jpg', albumIds: ['default', 'other'] } });
++    const env = { img_url: kv };
++    const now = Date.now();
++    const trashed = await a.moveToTrash(env, 'photo.jpg', now);
++    assert.strictEqual(a.trashExpired(trashed, now + a.TRASH_RETENTION_MS - 1), false);
++    assert.strictEqual(a.trashExpired(trashed, now + a.TRASH_RETENTION_MS), true);
++    const write = kv.operations.put.find(p => p.key === 'photo.jpg');
++    assert.strictEqual(write.expiration, Math.ceil((now + a.TRASH_RETENTION_MS) / 1000));
++    const restored = await a.restorePhoto(env, 'photo.jpg');
++    assert.deepStrictEqual(restored.albumIds, ['default', 'other']);
++    assert.strictEqual(restored.trashedAt, undefined);
++  });
++
++  it('separates all photos, album filters and trash', async function () {
++    const { onRequest } = await import('../functions/api/manage/list.js');
++    const kv = createMockKV({
++      'a.jpg': { albumIds: ['a', 'b'] },
++      'b.jpg': { albumIds: ['a'] },
++      'old.jpg': {},
++      'trash.jpg': { albumIds: ['b'], trashedAt: Date.now() },
++      'albums:catalog': { value: '[]', metadata: null },
++    });
++    async function list(query) {
++      const r = await onRequest(makeContext({ env: { img_url: kv },
++        request: new Request('https://example.com/api/manage/list' + query) }));
++      return (await r.json()).keys.map(k => k.name);
++    }
++    assert.deepStrictEqual(await list(''), ['a.jpg', 'b.jpg', 'old.jpg']);
++    assert.deepStrictEqual(await list('?album=b'), ['a.jpg']);
++    assert.deepStrictEqual(await list('?album=default'), ['old.jpg']);
++    assert.deepStrictEqual(await list('?view=trash'), ['trash.jpg']);
++  });
++
++  it('expires short links with trash and restores them without expiration', async function () {
++    const a = await import('../functions/utils/albums.js');
++    const kv = createMockKV({ 'photo.jpg': { shortId: 'AbC123' },
++      'short:AbC123': { value: 'photo.jpg', metadata: { target: 'photo.jpg' } } });
++    const env = { img_url: kv };
++    await a.moveToTrash(env, 'photo.jpg');
++    const link = kv.operations.put.find(p => p.key === 'short:AbC123');
++    assert.ok(Number.isFinite(link.expiration));
++    await a.restorePhoto(env, 'photo.jpg');
++    const writes = kv.operations.put.filter(p => p.key === 'short:AbC123');
++    assert.strictEqual(writes[1].expiration, undefined);
++    assert.strictEqual(kv.snapshot('trash:photo.jpg'), undefined);
++  });
++
++  it('does not restore expired trash', async function () {
++    const a = await import('../functions/utils/albums.js');
++    const kv = createMockKV({ 'expired.jpg': { trashedAt: 1 } });
++    assert.strictEqual(await a.restorePhoto({ img_url: kv }, 'expired.jpg'), null);
++  });
++
++  it('does not recreate a removed photo record from its file URL', async function () {
++    const { getOrCreateMetadata } = await import('../functions/utils/metadata.js');
++    const kv = createMockKV({ 'trash:photo.jpg': { value: '1', metadata: null } });
++    assert.strictEqual(await getOrCreateMetadata({ img_url: kv }, 'photo.jpg'), null);
++    assert.strictEqual(kv.snapshot('photo.jpg'), undefined);
++  });
++});
+diff --git a/test/helpers.js b/test/helpers.js
+index 93b2ded..3b8c477 100644
+--- a/test/helpers.js
++++ b/test/helpers.js
+@@ -41,7 +41,8 @@ function createMockKV(initial = {}) {
+     },
+     async put(key, value, options = {}) {
+       const metadata = clone(options.metadata);
+-      operations.put.push({ key, value, metadata });
++      operations.put.push({ key, value, metadata,
++        ...(options.expiration !== undefined ? { expiration: options.expiration } : {}) });
+       store.set(key, { value, metadata });
+     },
+     async delete(key) {
+diff --git a/test/manage-api.test.js b/test/manage-api.test.js
+index 1dcd98c..97e7ab4 100644
+--- a/test/manage-api.test.js
++++ b/test/manage-api.test.js
+@@ -53,36 +53,19 @@ describe('manage API functions', function () {
+     assert.deepStrictEqual(img_url.snapshot('cat.png').metadata, metadata);
+   });
+ 
+-  it('deletes a KV record and returns the deleted id', async function () {
+-    const { onRequest } = await import('../functions/api/manage/delete/[id].js');
+-    const img_url = createMockKV({ 'cat.png': baseMetadata });
+-
+-    const res = await onRequest(makeContext({
+-      env: { img_url },
+-      params: { id: 'cat.png' },
+-    }));
+-
+-    assert.strictEqual(res.status, 200);
+-    assert.strictEqual(await res.text(), '"cat.png"');
+-    assert.deepStrictEqual(img_url.operations.delete, ['cat.png']);
+-    assert.strictEqual(img_url.snapshot('cat.png'), undefined);
+-  });
+-
+-  it('removes the short link mapping when deleting a record', async function () {
++  it('moves a record to trash without deleting its source or short link', async function () {
+     const { onRequest } = await import('../functions/api/manage/delete/[id].js');
+     const img_url = createMockKV({
+-      'cat.png': { ...baseMetadata, shortId: 'AbC123' },
++      'cat.png': { ...baseMetadata, shortId: 'AbC123', albumIds: ['a', 'b'] },
+       'short:AbC123': { value: 'cat.png', metadata: { target: 'cat.png' } },
+     });
+-
+-    const res = await onRequest(makeContext({
+-      env: { img_url },
+-      params: { id: 'cat.png' },
+-    }));
+-
+-    assert.strictEqual(res.status, 200);
+-    assert.strictEqual(img_url.snapshot('cat.png'), undefined);
+-    assert.strictEqual(img_url.snapshot('short:AbC123'), undefined);
++    const res = await onRequest(makeContext({ env: { img_url }, params: { id: 'cat.png' } }));
++    const data = await res.json();
++    assert.strictEqual(data.success, true);
++    assert.ok(Number.isFinite(img_url.snapshot('cat.png').metadata.trashedAt));
++    assert.deepStrictEqual(img_url.snapshot('cat.png').metadata.albumIds, ['a', 'b']);
++    assert.ok(img_url.snapshot('short:AbC123'));
++    assert.deepStrictEqual(img_url.operations.delete, []);
+   });
+ 
+   it('hides internal bookkeeping keys from list results', async function () {
+diff --git a/test/upload.test.js b/test/upload.test.js
+index 319c7a7..c1c487b 100644
+--- a/test/upload.test.js
++++ b/test/upload.test.js
+@@ -73,6 +73,28 @@ describe('upload function', function () {
+     assert.ok(Number.isFinite(stored.metadata.TimeStamp));
+   });
+ 
++  it('uploads to the selected album channel and records the source message', async function () {
++    const { onRequestPost } = await import('../functions/upload.js');
++    const { createAlbum } = await import('../functions/utils/albums.js');
++    const img_url = createMockKV();
++    const album = await createAlbum({ img_url }, '旅行', '-100456');
++    const form = new FormData();
++    form.append('file', new File(['image'], 'trip.png', { type: 'image/png' }));
++    form.append('albumId', album.id);
++    fetchMock = installFetchMock(async (input, init) => {
++      assert.strictEqual(init.body.get('chat_id'), '-100456');
++      return Response.json({ ok: true, result: { message_id: 42, photo: [{ file_id: 'trip-id', file_size: 5 }] } });
++    });
++    const res = await onRequestPost(makeContext({
++      request: new Request('https://example.com/upload', { method: 'POST', body: form }),
++      env: { disable_telemetry: 'true', TG_Bot_Token: 'test-token', TG_Chat_ID: '-100123', img_url },
++    }));
++    assert.strictEqual(res.status, 200);
++    const metadata = img_url.snapshot('trip-id.png').metadata;
++    assert.deepStrictEqual(metadata.albumIds, [album.id]);
++    assert.deepStrictEqual(metadata.source, { provider: 'telegram', chatId: '-100456', messageId: 42 });
++  });
++
+   it('retries failed image uploads as documents', async function () {
+     const { onRequestPost } = await import('../functions/upload.js');
+ 
