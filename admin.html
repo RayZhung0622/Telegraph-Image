@@ -1,360 +1,595 @@
 <!DOCTYPE html>
-<html>
-
+<html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <!-- import CSS -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/element-ui@2.15.3/lib/theme-chalk/index.css"
-    integrity="sha256-ghr1zmXTODLKl1HULQd6fq1MIe7m3FJiNTOCT8sddLM=" crossorigin="anonymous">
-  <style>
-    .el-image__inner.el-image__inner {
-      width: 100%;
-      height: 90px;
-    }
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>相簿</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: linear-gradient(90deg, #ffd7e4 0%, #c8f1ff 100%);
+    background-attachment: fixed;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+    color: #333a4d;
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-corner { background-color: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background-color: #49b1f5;
+    background-image: -webkit-linear-gradient(45deg, hsla(0, 0%, 100%, .4) 25%, transparent 0, transparent 50%, hsla(0, 0%, 100%, .4) 0, hsla(0, 0%, 100%, .4) 75%, transparent 0, transparent);
+    border-radius: 2em;
+  }
+  ::-webkit-scrollbar-track { background-color: rgba(73, 177, 245, .2); border-radius: 2em; }
 
-    .el-image {
-      text-align: center;
-    }
+  #bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px 4px;
+    font-size: 14px;
+    color: #5b6478;
+  }
+  #logout {
+    border: 0;
+    border-radius: 999px;
+    padding: 6px 14px;
+    background: rgba(255, 255, 255, .6);
+    color: #5b6478;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  #logout[hidden] { display: none; }
+  #wrap { padding: 8px 16px 16px; }
 
-    .el-button+.el-button {
-      margin: 0;
-    }
-  </style>
-  <script src="https://js.sentry-cdn.com/219f636ac7bde5edab2c3e16885cb535.min.js" crossorigin="anonymous"></script>
+  /* 瀑布流:幾欄就幾個直排容器,照片用一般排版流動,不用絕對定位,切分頁也不會跑版 */
+  #wall { display: flex; gap: 12px; align-items: flex-start; }
+  .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+
+  .card {
+    position: relative;
+    border-radius: 20px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, .35);
+  }
+  .card img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+  .card.broken {
+    aspect-ratio: 1 / 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px 16px 52px;
+    text-align: center;
+  }
+  .why { display: flex; flex-direction: column; gap: 6px; color: #6b7185; font-size: 13px; line-height: 1.5; }
+  .why b { color: #4a5068; font-size: 14px; }
+
+  /* 左下角「⋯」 */
+  .more {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .5);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+  .more:hover { background: rgba(0, 0, 0, .72); }
+  .more svg { width: 18px; height: 18px; fill: currentColor; pointer-events: none; }
+
+  .badges { position: absolute; top: 8px; left: 8px; display: flex; gap: 4px; pointer-events: none; }
+  .badge {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 11px;
+    background: rgba(0, 0, 0, .5);
+    color: #fff;
+    font-size: 12px;
+    line-height: 22px;
+    text-align: center;
+  }
+
+  #menu {
+    position: fixed;
+    z-index: 40;
+    min-width: 190px;
+    max-width: 260px;
+    padding: 6px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, .96);
+    box-shadow: 0 10px 30px rgba(40, 50, 80, .25);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  #menu[hidden] { display: none; }
+  #menu .title {
+    padding: 6px 10px 8px;
+    font-size: 12px;
+    color: #8a90a3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-bottom: 1px solid rgba(0, 0, 0, .06);
+    margin-bottom: 4px;
+  }
+  #menu button {
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: 9px;
+    padding: 9px 10px;
+    background: transparent;
+    text-align: left;
+    font-size: 14px;
+    color: #333a4d;
+    cursor: pointer;
+  }
+  #menu button:hover:not(:disabled) { background: rgba(73, 177, 245, .14); }
+  #menu button:disabled { color: #aab0c0; cursor: default; }
+  #menu button.danger { color: #d93a4f; }
+  #menu button.danger:hover { background: rgba(217, 58, 79, .12); }
+  #menu hr { border: 0; border-top: 1px solid rgba(0, 0, 0, .06); margin: 4px 0; }
+
+  #status { text-align: center; color: #5b6478; font-size: 14px; margin: 14px 0 6px; }
+  #loadMore {
+    display: none;
+    margin: 8px auto 24px;
+    padding: 8px 22px;
+    border: 0;
+    border-radius: 999px;
+    background: #49b1f5;
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  #toast {
+    position: fixed;
+    left: 50%;
+    bottom: 28px;
+    transform: translateX(-50%);
+    z-index: 60;
+    padding: 9px 18px;
+    border-radius: 999px;
+    background: rgba(30, 36, 54, .88);
+    color: #fff;
+    font-size: 14px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s;
+  }
+  #toast.show { opacity: 1; }
+
+  #lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(0, 0, 0, .75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: zoom-out;
+  }
+  #lightbox[hidden] { display: none; }
+  #lightbox img { max-width: 95vw; max-height: 95vh; object-fit: contain; border-radius: 8px; }
+</style>
 </head>
-
 <body>
-  <div id="app">
-    <el-container>
-      <el-header>
-        <div style="
-         margin: auto;
-         line-height: 60px;
-         font-size: xx-large;
-         position: relative;
-     ">Dashboard
-
-
-          <span style="
-     position: absolute;
-     right: 0px;
-      ">
-            <a href="./admin-imgtc.html">
-              <el-button size="mini" type="warning">网格视图</el-button>
-            </a>
-            <a href="./admin-waterfall.html">
-              <el-button size="mini" type="primary">瀑布流</el-button>
-            </a>
-            <el-button v-if="showLogoutButton" size="mini" type="info" @click="handleLogout()">退出登录</el-button></span>
-        </div>
-      </el-header>
-      <el-main><el-row :gutter="12">
-          <el-col :span="24">
-            <el-card shadow="always">
-              记录总数量:
-              {{ Number }}
-            </el-card>
-          </el-col>
-          <!--<el-col :span="8">
-              <el-card shadow="hover">
-                <el-tooltip class="item" effect="dark" content="白名单数量" placement="top-start">
-                   
-                </el-tooltip>
-                白名单数量：{{ WhiteList }}
-              </el-card>
-            </el-col>
-            <el-col :span="8">
-              <el-card shadow="hover">
-                <el-tooltip class="item" effect="dark" content="黑名单数量" placement="top-start">
-                
-              </el-tooltip>
-              黑名单数量：{{ BlackList }}
-              </el-card>
-            </el-col>-->
-        </el-row>
-        <template>
-          <el-table :data="tableData.filter(data => !search || data.name.toLowerCase().includes(search.toLowerCase()))"
-            style="width: 100%">
-            <el-table-column label="name" prop="name">
-            </el-table-column>
-            <el-table-column label="preview" prop="preview" align="center">
-              <template slot-scope="scope">
-                <video v-if="scope.row.name.indexOf('.mp4')>0" style="width: 100%; height: 180px;" controls>
-                  <source :src="'/file/'+scope.row.name" type="video/mp4">
-                </video>
-                <el-image v-else style="width: 100%; height: 100%;" :src="'/file/'+scope.row.name" :zoom-rate="1.2"
-                  :preview-src-list="['/file/'+scope.row.name]" fit="cover" lazy />
-
-              </template>
-            </el-table-column>
-            <el-table-column label="data" prop="data">
-              <template slot-scope="scope">
-                <el-popover trigger="hover" placement="top">
-                  <p>{{ scope.row.metadata }}</p>
-                  <div slot="reference" class="name-wrapper">
-                    <el-tag size="medium">{{ scope.row.metadata }}</el-tag>
-                  </div>
-                </el-popover>
-              </template>
-            </el-table-column>
-            <el-table-column align="right">
-              <template slot="header" slot-scope="scope">
-                <el-input v-model="search" @input="handleSearch" size="mini" placeholder="输入关键字搜索" />
-              </template>
-              <template slot-scope="scope">
-                <el-button size="mini" type="primary" @click="handleCopy(scope.$index,scope.row.name)">复制地址</el-button>
-                <el-button size="mini" type="primary" @click="handleWhite(scope.$index,scope.row.name)">白名单</el-button>
-                <el-button size="mini" type="info" @click="handleBlock(scope.$index,scope.row.name)">黑名单</el-button>
-                <el-button size="mini" type="danger" @click="handleDelete(scope.$index,scope.row.name)">删除记录</el-button>
-              </template>
-            </el-table-column>
-            </el-table>
-            <el-button v-if="nextCursor" style="margin-top:16px" @click="loadMore">加载更多</el-button>
-          </template>
-        </el-main>
-    </el-container>
+  <div id="bar">
+    <span id="count">相簿</span>
+    <button id="logout" type="button" hidden>登出</button>
   </div>
-</body>
-<!-- import Vue before Element -->
-<script src="https://cdn.jsdelivr.net/npm/vue@2.6.14/dist/vue.min.js"
-  integrity="sha256-kXTEJcRFN330VirZFl6gj9+UM6gIKW195fYZeR3xDhc=" crossorigin="anonymous"></script>
-<!-- import JavaScript -->
-<script src="https://cdn.jsdelivr.net/npm/element-ui@2.15.3/lib/index.js"
-  integrity="sha256-OFVFYfqhQ9nDnKh+NfIsefpy/fnjTwkK909ZYgo45nw=" crossorigin="anonymous"></script>
+  <div id="wrap">
+    <div id="wall"></div>
+    <div id="status"></div>
+    <button id="loadMore" type="button">載入更多</button>
+  </div>
+
+  <div id="menu" role="menu" hidden></div>
+  <div id="toast"></div>
+  <div id="lightbox" hidden><img id="lightboxImg" alt=""></div>
+
 <script>
-  var app = new Vue({
-    el: '#app',
-    data: {
-      Number: 0,
-      WhiteList: 0,
-        BlackList: 0,
-        showLogoutButton: false,
-        tableData: [],
-        nextCursor: null,
-      dialogFormVisible: false,
-      formLabelWidth: '120px',
-      form: {
-        name: '',
-        id: ''
-      },
-      search: '',
-      password: '123456',
-      searchTimer: null
-    },
-    methods: {
-      handleBlock(index, key) {
-        console.log(key);
-        if (confirm("确认加入黑名单吗?")) {
-          console.log("Yes")
-          var requestOptions = {
-            method: 'GET',
-            redirect: 'follow',
-            //include authorization credientials
-            credentials: 'include'
-          };
+(function () {
+  var GAP = 12;        // 照片間距(要跟 CSS 的 gap 一樣)
+  var TARGET = 200;    // 每欄大約的寬度
+  var SKIP = /\.(mp4|webm|mov|mkv|avi|mp3|wav|flac|m4a|pdf)$/i;
+  var DOTS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg>';
 
-          fetch("./api/manage/block/" + key, requestOptions)
-            .then(response => response.text())
-            .then(result => {
-              console.log(result);
-              this.tableData[index].metadata = result;
-            })
-            .catch(error => { alert("An error occurred while synchronizing data with the server, please check the network connection"); console.log('error', error) });
+  var wall = document.getElementById('wall');
+  var statusEl = document.getElementById('status');
+  var countEl = document.getElementById('count');
+  var moreBtn = document.getElementById('loadMore');
+  var logoutBtn = document.getElementById('logout');
+  var menu = document.getElementById('menu');
+  var toastEl = document.getElementById('toast');
+  var box = document.getElementById('lightbox');
+  var boxImg = document.getElementById('lightboxImg');
 
-        } else {
-          console.log("No")
-        }
-      },
-      handleDelete(index, key) {
-        console.log(key);
-        if (confirm("确认从后台列表删除该记录吗？这不会删除源文件；如需禁止访问请加入黑名单。")) {
-          console.log("Yes")
-          var requestOptions = {
-            method: 'GET',
-            redirect: 'follow',
-            //include authorization credientials
-            credentials: 'include'
-          };
+  var items = [];      // 所有已載入的卡片
+  var cols = [];       // 各欄的 DOM
+  var heights = [];    // 各欄估算高度(用長寬比算,不量 DOM)
+  var colCount = 0, colWidth = 0;
+  var cursor = null, loading = false, done = false, fatal = false;
+  var menuItem = null;
 
-          fetch("./api/manage/delete/" + key, requestOptions)
-            .then(response => response.text())
-            .then(result => { console.log(result); this.tableData.remove(index); })
-            .catch(error => { alert("An error occurred while synchronizing data with the server, please check the network connection"); console.log('error', error) });
+  /* ---------- 小工具 ---------- */
+  function enc(s) { return encodeURIComponent(s); }
 
-        } else {
-          console.log("No")
-        }
-      },
-      handleWhite(index, key) {
-        console.log(key);
-        if (confirm("确认加入白名单吗?")) {
-          console.log("Yes")
-          var requestOptions = {
-            method: 'GET',
-            redirect: 'follow',
-            //include authorization credientials
-            credentials: 'include'
-          };
-          fetch("./api/manage/white/" + key, requestOptions)
-            .then(response => response.text())
-            .then(result => { console.log(result); this.tableData[index].metadata = result; })
-            .catch(error => { alert("An error occurred while synchronizing data with the server, please check the network connection"); console.log('error', error) });
+  var toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 1800);
+  }
 
-        } else {
-          console.log("No")
-        }
+  // 呼叫後台 API;401 代表要登入
+  function api(path) {
+    return fetch('./api/manage/' + path, { credentials: 'include' }).then(function (r) {
+      if (r.status === 401) { location.href = './api/manage/login'; throw new Error('401'); }
+      if (!r.ok) throw new Error(String(r.status));
+      return r;
+    });
+  }
 
-      },
-      handleLogout() {
-        window.location.href = "./api/manage/logout";
-      },
-      handleCopy(index, key) {
-        const row = this.tableData.find(item => item.name === key);
-        const shortId = row && row.metadata && row.metadata.shortId;
-        const text = `${document.location.origin}/file/${shortId || key}`;
-        if (navigator.clipboard) {
-          // clipboard api 复制
-          navigator.clipboard.writeText(text);
-        } else {
-          const textarea = document.createElement('textarea');
-          document.body.appendChild(textarea);
-          // 隐藏此输入框
-          textarea.style.position = 'fixed';
-          textarea.style.clip = 'rect(0 0 0 0)';
-          textarea.style.top = '10px';
-          // 赋值
-          textarea.value = text;
-          // 选中
-          textarea.select();
-          // 复制
-          document.execCommand('copy', true);
-          // 移除输入框
-          document.body.removeChild(textarea);
-        }
-        this.$message({
-          message: '复制文件链接成功~',
-          type: 'success'
-        });
-      },
-      handleSearch() {
-        clearTimeout(this.searchTimer);
-        this.searchTimer = setTimeout(() => {
-          this.tableData = [];
-          this.nextCursor = null;
-          const opts = { method: 'GET', redirect: 'follow', credentials: 'include' };
-          const base = this.search
-            ? `./api/manage/list?limit=100&prefix=${encodeURIComponent(this.search)}`
-            : `./api/manage/list?limit=100`;
-          fetch(base, opts)
-            .then(r => r.json())
-            .then(result => {
-              this.tableData = result.keys || [];
-              this.nextCursor = result.list_complete ? null : result.cursor;
-              this.Number = this.tableData.length;
-            })
-            .catch(() => alert("搜索失败，请检查网络"));
-        }, 300);
-      },
-      loadMore() {
-        const opts = { method: 'GET', redirect: 'follow', credentials: 'include' };
-        const base = this.search
-          ? `./api/manage/list?limit=100&prefix=${encodeURIComponent(this.search)}`
-          : `./api/manage/list?limit=100`;
-        const url = this.nextCursor
-          ? `${base}&cursor=${encodeURIComponent(this.nextCursor)}`
-          : base;
+  function displayName(item) { return (item.meta && item.meta.fileName) || item.name; }
 
-        fetch(url, opts)
-          .then(r => r.json())
-          .then(result => {
-            this.tableData = this.tableData.concat(result.keys || []);
-            this.nextCursor = result.list_complete ? null : result.cursor;
-            this.Number = this.tableData.length;
-          })
-          .catch(() => alert("同步失败，请检查网络"));
-      },
-    },
+  /* ---------- 欄位計算與擺放 ---------- */
+  function calcColumns() {
+    var w = wall.clientWidth;
+    if (!w) return null; // 分頁在背景時寬度可能是 0,先不要排
+    var n = Math.max(1, Math.floor((w + GAP) / (TARGET + GAP)));
+    return { n: n, cw: (w - GAP * (n - 1)) / n };
+  }
 
-    mounted() {
-      //check if the user is logged in
-      //read the basic auth credientials from the browser
-      var requestOptions = {
-        method: 'GET',
-        redirect: 'follow',
-        //include authorization credientials
-        credentials: 'include'
-      };
-      fetch("./api/manage/check", requestOptions)
-        .then(response => response.text())
-        .then(result => {
-          console.log(result);
-          if (result == "true") {
-            this.showLogoutButton = true;
-          } else if (result == "Not using basic auth.") {
-
-          }
-          else {
-            window.location.href = "./api/manage/login";
-          }
-        })
-        .catch(error => { alert("An error occurred while synchronizing data with the server, please check the network connection"); console.log('error', error) });
-
-
-
-      Array.prototype.remove = function (from, to) {
-        var rest = this.slice((to || from) + 1 || this.length);
-        this.length = from < 0 ? this.length + from : from;
-        return this.push.apply(this, rest);
-      };
-      var requestOptions = {
-        method: 'GET',
-        redirect: 'follow',
-        //include authorization credientials
-        credentials: 'include'
-
-      };
-
-
-        fetch("./api/manage/list?limit=100", requestOptions)
-        //判断是否需要登录
-        .then(response => {
-          if (response.status == 401) {
-            alert("请先登录");
-            window.location.href = "./api/manage/login";
-          }
-          else {
-            return response;
-          }
-        })
-        .then(response => response.json())
-        .then(result => {
-          this.tableData = result.keys || [];
-          this.nextCursor = result.list_complete ? null : result.cursor;
-          console.log(result);
-          this.Number = this.tableData.length;
-        })
-        .catch(error => { alert("An error occurred while synchronizing data with the server, please check the network connection"); console.log('error', error) });
-
+  function buildColumns(n, cw) {
+    wall.innerHTML = '';
+    cols = []; heights = [];
+    for (var i = 0; i < n; i++) {
+      var c = document.createElement('div');
+      c.className = 'col';
+      wall.appendChild(c);
+      cols.push(c);
+      heights.push(0);
     }
-  })
+    colCount = n; colWidth = cw;
+  }
 
-</script><!-- Hotjar Tracking Code -->
-<script>
-    (function (h, o, t, j, a, r) {
-      h.hj = h.hj || function () { (h.hj.q = h.hj.q || []).push(arguments) };
-      h._hjSettings = { hjid: 2531461, hjsv: 6 };
-      a = o.getElementsByTagName('head')[0];
-      r = o.createElement('script'); r.async = 1;
-      r.src = t + h._hjSettings.hjid + j + h._hjSettings.hjsv;
-      a.appendChild(r);
-    })(window, document, 'https://static.hotjar.com/c/hotjar-', '.js?sv=');
-</script>
-<script type="text/javascript">
-  (function (c, l, a, r, i, t, y) {
-    c[a] = c[a] || function () { (c[a].q = c[a].q || []).push(arguments) };
-    t = l.createElement(r); t.async = 1; t.src = "https://www.clarity.ms/tag/" + i;
-    y = l.getElementsByTagName(r)[0]; y.parentNode.insertBefore(t, y);
-  })(window, document, "clarity", "script", "7t5ai7agat");
-</script>
+  function place(item) {
+    var min = 0;
+    for (var i = 1; i < heights.length; i++) if (heights[i] < heights[min]) min = i;
+    cols[min].appendChild(item.el);
+    heights[min] += colWidth * item.ratio + GAP;
+  }
 
+  function relayout(force) {
+    var c = calcColumns();
+    if (!c) return;
+    if (!force && c.n === colCount) { colWidth = c.cw; return; }
+    buildColumns(c.n, c.cw);
+    items.forEach(place);
+  }
+
+  /* ---------- 圖片載入失敗時,查出原因 ---------- */
+  function diagnose(url) {
+    var ctl = new AbortController();
+    return fetch(url, { credentials: 'include', cache: 'no-store', signal: ctl.signal })
+      .then(function (r) {
+        var ct = (r.headers.get('Content-Type') || '').split(';')[0];
+        ctl.abort(); // 只看標頭,不用把整張圖下載完
+        if (r.redirected && /block-img|whitelist-on/.test(r.url)) return '這張被封鎖,或網站開了白名單模式';
+        if (r.status === 404 || r.status === 400) return 'Telegram 找不到這個檔案。檔案編號只認當初上傳它的那隻機器人,換過機器人的話,舊照片就讀不到了';
+        if (!r.ok) return '伺服器回應 ' + r.status;
+        if (!/^image\//.test(ct)) return '這個檔案不是圖片(' + (ct || '未知格式') + ')';
+        return '瀏覽器無法顯示這個圖片格式';
+      })
+      .catch(function () { return '網路錯誤,或圖片太久沒有回應'; });
+  }
+
+  /* ---------- 建立一張卡片(先等圖片載入,取得長寬比) ---------- */
+  function makeCard(name, meta) {
+    var el = document.createElement('div');
+    el.className = 'card';
+    var item = { name: name, meta: meta || {}, el: el, ratio: 1, url: '/file/' + enc(name), broken: false };
+
+    var badges = document.createElement('div');
+    badges.className = 'badges';
+    item.badgesEl = badges;
+
+    var more = document.createElement('button');
+    more.className = 'more';
+    more.type = 'button';
+    more.title = '更多';
+    more.setAttribute('aria-label', '更多選項');
+    more.innerHTML = DOTS;
+    more.addEventListener('click', function (e) { e.stopPropagation(); openMenu(item, more); });
+
+    item.ready = loadImage(item);
+    el.appendChild(badges);
+    el.appendChild(more);
+    renderBadges(item);
+    return item;
+  }
+
+  function loadImage(item) {
+    var el = item.el;
+    return new Promise(function (resolve) {
+      var settled = false;
+      var img = new Image();
+      img.alt = '';
+      img.decoding = 'async';
+      function finish() { if (!settled) { settled = true; resolve(); } }
+
+      img.onload = function () {
+        if (img.naturalWidth && img.naturalHeight) {
+          item.ratio = img.naturalHeight / img.naturalWidth;
+          // 把長寬比寫進樣式,瀏覽器就算暫時釋放圖片,版面高度也不會變
+          img.style.aspectRatio = img.naturalWidth + ' / ' + img.naturalHeight;
+        }
+        finish();
+      };
+      img.onerror = function () { markBroken(item, img); finish(); };
+      setTimeout(finish, 10000); // 太久沒回應就先用正方形佔位
+
+      img.addEventListener('click', function () { openBox(item.url); });
+      img.src = item.url;
+      el.insertBefore(img, el.firstChild);
+      item.img = img;
+    });
+  }
+
+  function markBroken(item, img) {
+    item.broken = true;
+    if (img && img.parentNode) img.parentNode.removeChild(img);
+    item.el.classList.add('broken');
+    var why = item.el.querySelector('.why');
+    if (!why) {
+      why = document.createElement('div');
+      why.className = 'why';
+      item.el.insertBefore(why, item.el.firstChild);
+    }
+    why.innerHTML = '<b>無法載入</b><span>檢查原因中…</span>';
+    diagnose(item.url).then(function (reason) {
+      var s = why.querySelector('span');
+      if (s) s.textContent = reason;
+    });
+  }
+
+  function retry(item) {
+    var why = item.el.querySelector('.why');
+    if (why) why.parentNode.removeChild(why);
+    item.el.classList.remove('broken');
+    item.broken = false;
+    item.ratio = 1;
+    loadImage(item).then(function () {
+      var ci = cols.indexOf(item.el.parentNode);
+      if (ci > -1) heights[ci] += colWidth * (item.ratio - 1);
+    });
+  }
+
+  function renderBadges(item) {
+    var m = item.meta || {}, h = '';
+    if (m.liked) h += '<span class="badge" title="已收藏">❤</span>';
+    if (m.ListType === 'White') h += '<span class="badge" title="白名單">✓</span>';
+    if (m.ListType === 'Block' || m.Label === 'adult') h += '<span class="badge" title="黑名單">🚫</span>';
+    item.badgesEl.innerHTML = h;
+  }
+
+  /* ---------- ⋯ 選單 ---------- */
+  function buildMenu(item) {
+    var m = item.meta || {};
+    var white = m.ListType === 'White', block = m.ListType === 'Block';
+    var h = '<div class="title" title="' + displayName(item).replace(/"/g, '&quot;') + '"></div>';
+    h += '<button data-act="copy">複製連結</button>';
+    h += '<button data-act="rename">重新命名…</button>';
+    h += '<button data-act="like">' + (m.liked ? '取消收藏' : '收藏') + '</button>';
+    h += '<button data-act="white"' + (white ? ' disabled' : '') + '>' + (white ? '已在白名單' : '加入白名單') + '</button>';
+    h += '<button data-act="block"' + (block ? ' disabled' : '') + '>' + (block ? '已在黑名單' : '加入黑名單') + '</button>';
+    if (item.broken) h += '<button data-act="retry">重新載入</button>';
+    h += '<hr><button data-act="delete" class="danger">刪除紀錄</button>';
+    menu.innerHTML = h;
+    menu.querySelector('.title').textContent = displayName(item);
+  }
+
+  function openMenu(item, btn) {
+    if (menuItem === item && !menu.hidden) { closeMenu(); return; }
+    menuItem = item;
+    buildMenu(item);
+    menu.hidden = false;
+    var r = btn.getBoundingClientRect();
+    var mw = menu.offsetWidth, mh = menu.offsetHeight;
+    var left = Math.min(Math.max(8, r.left), window.innerWidth - mw - 8);
+    var top = r.top - mh - 6;                       // 預設往上開(按鈕在左下角)
+    if (top < 8) top = Math.min(r.bottom + 6, window.innerHeight - mh - 8);
+    menu.style.left = left + 'px';
+    menu.style.top = Math.max(8, top) + 'px';
+  }
+
+  function closeMenu() { menu.hidden = true; menuItem = null; }
+
+  menu.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-act]');
+    if (!b || b.disabled || !menuItem) return;
+    var item = menuItem;
+    closeMenu();
+    ({ copy: doCopy, rename: doRename, like: doLike, white: doWhite, block: doBlock, retry: retry, 'delete': doDelete })[b.dataset.act](item);
+  });
+  document.addEventListener('click', function (e) { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); });
+  window.addEventListener('scroll', function () { if (!menu.hidden) closeMenu(); }, { passive: true });
+
+  /* ---------- 選單動作 ---------- */
+  function doCopy(item) {
+    var text = location.origin + '/file/' + ((item.meta && item.meta.shortId) || item.name);
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      toast(ok ? '已複製連結 ✨' : '複製失敗,請手動複製');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('已複製連結 ✨'); }, fallback);
+    } else { fallback(); }
+  }
+
+  function doRename(item) {
+    var next = prompt('新的名稱', displayName(item));
+    if (next === null) return;
+    next = next.trim();
+    if (!next) return;
+    api('editName/' + enc(item.name) + '?newName=' + enc(next))
+      .then(function (r) { return r.json(); })
+      .then(function (d) { item.meta.fileName = d.fileName || next; toast('已重新命名'); })
+      .catch(function (e) { if (e.message !== '401') toast(e.message === '404' ? '找不到這筆紀錄' : '重新命名失敗'); });
+  }
+
+  function doLike(item) {
+    api('toggleLike/' + enc(item.name))
+      .then(function (r) { return r.json(); })
+      .then(function (d) { item.meta.liked = !!d.liked; renderBadges(item); toast(d.liked ? '已收藏 ❤' : '已取消收藏'); })
+      .catch(function (e) { if (e.message !== '401') toast(e.message === '404' ? '找不到這筆紀錄' : '操作失敗'); });
+  }
+
+  function setList(item, kind, ask, done) {
+    if (!confirm(ask)) return;
+    api(kind + '/' + enc(item.name))
+      .then(function (r) { return r.json(); })
+      .then(function (m) { if (m) item.meta = m; renderBadges(item); toast(done); })
+      .catch(function (e) { if (e.message !== '401') toast('操作失敗,請檢查網路'); });
+  }
+  function doWhite(item) { setList(item, 'white', '要加入白名單嗎?\n白名單的照片一定能被載入。', '已加入白名單'); }
+  function doBlock(item) { setList(item, 'block', '要加入黑名單嗎?\n黑名單的照片,別人將無法載入。', '已加入黑名單'); }
+
+  function doDelete(item) {
+    var msg = '要從相簿刪除這張照片的紀錄嗎?\n\n注意:這只會移除後台紀錄,不會刪掉 Telegram 裡的原始檔案。';
+    if (!confirm(msg)) return;
+    api('delete/' + enc(item.name))
+      .then(function () {
+        var i = items.indexOf(item);
+        if (i > -1) items.splice(i, 1);
+        var ci = cols.indexOf(item.el.parentNode);
+        if (ci > -1) heights[ci] -= colWidth * item.ratio + GAP;
+        if (item.el.parentNode) item.el.parentNode.removeChild(item.el);
+        updateStatus();
+        toast('已刪除紀錄');
+      })
+      .catch(function (e) { if (e.message !== '401') toast('刪除失敗,請檢查網路或登入狀態'); });
+  }
+
+  /* ---------- 載入清單 ---------- */
+  function updateStatus() {
+    if (fatal) return;
+    countEl.textContent = '相簿 · ' + items.length + ' 張' + (done ? '' : '+');
+    if (loading) { statusEl.textContent = '載入中…'; moreBtn.style.display = 'none'; return; }
+    if (done) {
+      statusEl.textContent = items.length ? '已顯示全部 ✨' : '還沒有照片喔';
+      moreBtn.style.display = 'none';
+    } else {
+      statusEl.textContent = '';
+      moreBtn.style.display = 'block';
+    }
+  }
+
+  function showFatal(msg) {
+    fatal = true;
+    loading = false;
+    statusEl.textContent = msg;
+    moreBtn.style.display = 'none';
+  }
+
+  function nearBottom() {
+    return document.documentElement.scrollHeight - (window.scrollY + window.innerHeight) < 800;
+  }
+
+  function loadMore() {
+    if (loading || done || fatal) return;
+    loading = true;
+    updateStatus();
+
+    var url = './api/manage/list?limit=100' + (cursor ? '&cursor=' + enc(cursor) : '');
+
+    fetch(url, { credentials: 'include' })
+      .then(function (r) {
+        if (r.status === 401) { location.href = './api/manage/login'; throw new Error('401'); }
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      })
+      .then(function (data) {
+        cursor = data.list_complete ? null : data.cursor;
+        if (!cursor) done = true;
+        var keys = (data.keys || []).filter(function (k) { return !SKIP.test(k.name); });
+        var batch = keys.map(function (k) { return makeCard(k.name, k.metadata); });
+        return Promise.all(batch.map(function (b) { return b.ready; })).then(function () {
+          batch.forEach(function (it) { items.push(it); });
+          if (cols.length) { batch.forEach(place); } else { relayout(true); }
+        });
+      })
+      .catch(function (e) {
+        if (e.message === '401') return;
+        if (e.message === '403' || e.message === '404' || e.message === '500') {
+          showFatal('相簿還沒啟用:請確認 Cloudflare Pages 已綁定 KV(變數名稱 img_url),並重新部署');
+        } else {
+          showFatal('同步失敗,請檢查網路後重新整理');
+        }
+      })
+      .then(function () {
+        loading = false;
+        updateStatus();
+        if (!done && !fatal && nearBottom()) loadMore(); // 畫面還沒填滿就繼續載
+      });
+  }
+
+  /* ---------- 放大檢視 ---------- */
+  function openBox(url) { boxImg.src = url; box.hidden = false; }
+  function closeBox() { box.hidden = true; boxImg.removeAttribute('src'); }
+  box.addEventListener('click', closeBox);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { closeBox(); closeMenu(); }
+  });
+
+  /* ---------- 事件 ---------- */
+  moreBtn.addEventListener('click', loadMore);
+  window.addEventListener('scroll', function () { if (nearBottom()) loadMore(); }, { passive: true });
+
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { closeMenu(); relayout(false); }, 150);
+  });
+  // 切回這個分頁、或從上一頁回來時,再確認一次欄數
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) relayout(false); });
+  window.addEventListener('pageshow', function () { relayout(false); });
+
+  logoutBtn.addEventListener('click', function () { location.href = './api/manage/logout'; });
+
+  // 有開登入保護時,顯示「登出」;沒登入就導去登入
+  fetch('./api/manage/check', { credentials: 'include' })
+    .then(function (r) {
+      if (r.status === 401) { location.href = './api/manage/login'; return null; }
+      return r.ok ? r.text() : null;
+    })
+    .then(function (t) { if (t === 'true') logoutBtn.hidden = false; })
+    .catch(function () {});
+
+  relayout(true);
+  loadMore();
+})();
+</script>
+</body>
 </html>
