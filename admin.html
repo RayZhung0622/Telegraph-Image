@@ -840,19 +840,27 @@
   document.getElementById('measureKv').addEventListener('click', async function () {
     var button = this, output = document.getElementById('kvUsage');
     button.disabled = true;
-    var cursor = null, keys = 0, photos = 0, bytes = 0;
+    var cursor = null, keys = 0, photos = 0, bytes = 0, seen = new Set();
     try {
       do {
-        var response = await api('kvUsage' + (cursor ? '?cursor=' + enc(cursor) : ''));
-        var data = await response.json();
+        var response = await fetch('./api/manage/kvUsage' + (cursor ? '?cursor=' + enc(cursor) : ''),
+          { credentials: 'include', cache: 'no-store' });
+        if (response.status === 401) throw new Error('登入已失效，請重新登入網站。');
+        var data;
+        try { data = await response.json(); } catch (_) { throw new Error('網站沒有回傳統計資料，請確認更新已部署。'); }
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        if (![data.keys, data.photos, data.bytes].every(Number.isFinite)) throw new Error('統計資料格式不正確。');
         keys += data.keys; photos += data.photos; bytes += data.bytes;
         output.textContent = '計算中 · ' + keys + ' 個鍵';
         cursor = data.cursor;
+        if (cursor && seen.has(cursor)) throw new Error('清單分頁重複，請稍後重試。');
+        if (cursor) seen.add(cursor);
       } while (cursor);
       output.textContent = photos + ' 筆照片紀錄 · ' + keys + ' 個鍵 · 約 ' + formatBytes(bytes) +
-        '（僅鍵名與中繼資料，未計值與儲存開銷）';
-    } catch (e) { output.textContent = '計算失敗，請稍後再試'; }
-    finally { button.disabled = false; }
+        '（鍵名與中繼資料估算，非 Cloudflare 帳單用量）';
+    } catch (e) {
+      output.textContent = '計算失敗（已掃描 ' + keys + ' 個鍵）· ' + (e.message || '請稍後再試。');
+    } finally { button.disabled = false; }
   });
 
   document.getElementById('uploadButton').addEventListener('click', function () { uploadInput.click(); });
